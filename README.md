@@ -223,7 +223,7 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 7.13.0 (2026-12-05)
 - (@Schimi1983) "Write interval" is kept between all writes. It was kept only between writes that were already waiting: a write that came after the others were done was sent at once, and one that came while another write was on the way was sent at the same time
 - (@GermanBluefox) Function code for writes of holding registers per register (ioBroker.modbus issue #811): `wfc` = `6` or `16` overrides the instance settings for this register. The template TSV files of holding registers may have the column `wfc`
 - (@GermanBluefox) New parameter `writeFcFallback` (master, off by default): a write of a holding register without `wfc` that times out or is answered with `ILLEGAL FUNCTION` is sent once more with the other function code (FC6 <-> FC16). If that works, the register is written with it until the restart, and the log names the `wfc` to set
