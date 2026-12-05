@@ -9,6 +9,9 @@ import ModbusClientTcpSsl from './modbus/transports/modbus-client-tcp-ssl';
 import { createLoggingWrapper } from './loggingUtils';
 import { freeUsedResource, registerUsedResource, reportResourceConflict, type UsedSerialPort } from './usedResources';
 
+/** Formula of a register: `x` is the raw value, `sf` the scale factors of the device */
+type Formula = (x: unknown, sf: { [address: number]: number | string }) => unknown;
+
 export class Master {
     private readonly modbusClient;
     private connected = false;
@@ -62,6 +65,8 @@ export class Master {
     private readonly options: Options;
     private scaleFactors: { [deviceId: number]: { [address: number]: number | string } } = {};
     private lastValidValues: { [id: string]: number } = {};
+    /** Formulas compiled once by their text, as building them on every poll costs time; null = formula is invalid */
+    private readonly formulas = new Map<string, Formula | null>();
     /**
      * The serial port this master holds while it is connected. Only serial occupies something on
      * this host - over TCP, UDP or SSL the endpoint belongs to the device on the other side.
@@ -826,11 +831,14 @@ export class Master {
                                             );
                                         }
                                         // calculate value from formula or report an error
-                                        const func = new Function('x', 'sf', `return ${formula}`);
-                                        val = func(val, this.scaleFactors[regs.deviceId]);
-                                        if (typeof val === 'number') {
-                                            val =
-                                                Math.round(val * this.options.config.round) / this.options.config.round;
+                                        const func = this.#getFormula(formula, prefixAddr);
+                                        if (func) {
+                                            val = func(val, this.scaleFactors[regs.deviceId]) as typeof val;
+                                            if (typeof val === 'number') {
+                                                val =
+                                                    Math.round(val * this.options.config.round) /
+                                                    this.options.config.round;
+                                            }
                                         }
                                     } catch (e) {
                                         this.adapter.log.warn(
@@ -925,16 +933,22 @@ export class Master {
                                     }
 
                                     // calculate value from formula or report an error
-                                    const func = new Function('x', 'sf', `return ${regs.config[n].formula}`);
-                                    val = func(val, this.scaleFactors[regs.deviceId]);
-                                    if (this.showDebug) {
-                                        this.adapter.log.debug(
-                                            `[${prefixAddr}] Calculation result = ${val}, type = ${typeof val}`,
-                                        );
-                                    }
-                                    // only do rounding in case the calculation result is a number
-                                    if (typeof val === 'number') {
-                                        val = Math.round(val * this.options.config.round) / this.options.config.round;
+                                    const func = this.#getFormula(
+                                        regs.config[n].formula!,
+                                        `DevID_${device.coils.deviceId}/${regType}/${regs.config[n]._address}`,
+                                    );
+                                    if (func) {
+                                        val = func(val, this.scaleFactors[regs.deviceId]) as typeof val;
+                                        if (this.showDebug) {
+                                            this.adapter.log.debug(
+                                                `[${prefixAddr}] Calculation result = ${val}, type = ${typeof val}`,
+                                            );
+                                        }
+                                        // only do rounding in case the calculation result is a number
+                                        if (typeof val === 'number') {
+                                            val =
+                                                Math.round(val * this.options.config.round) / this.options.config.round;
+                                        }
                                     }
                                 } catch (e) {
                                     this.adapter.log.warn(
@@ -1013,6 +1027,29 @@ export class Master {
      * Sanitize a register value: detect invalid values (NaN, Infinity, extreme floats, out-of-range)
      * and apply the configured sanitization action.
      */
+    /**
+     * Returns the compiled formula, built on the first use only.
+     * A formula that cannot be compiled is reported once and then skipped, instead of a warning on every poll.
+     *
+     * @param formula text of the formula from the register configuration
+     * @param prefix register name for the log
+     */
+    #getFormula(formula: string, prefix: string): Formula | null {
+        let func = this.formulas.get(formula);
+        if (func === undefined) {
+            try {
+                func = new Function('x', 'sf', `return ${formula}`) as Formula;
+            } catch (e) {
+                func = null;
+                this.adapter.log.warn(
+                    `[${prefix}] Calculation: eval(${formula}) not possible: ${e}. The formula is ignored until it is corrected`,
+                );
+            }
+            this.formulas.set(formula, func);
+        }
+        return func;
+    }
+
     #sanitizeValue(id: string, value: number, config: RegisterInternal): number | null {
         let invalid = false;
 
