@@ -52,6 +52,8 @@ const holdingRegs: RegisterField[] = [
     { name: 'wp', type: 'checkbox' },
     { name: 'cw', type: 'checkbox' },
     { name: 'isScale', type: 'checkbox' },
+    // function code for writes: '', '6' or '16' (issue #811)
+    { name: 'wfc' },
 ];
 
 const inputRegs: RegisterField[] = [

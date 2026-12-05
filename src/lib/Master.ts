@@ -68,6 +68,11 @@ export class Master {
      * UDP with the transaction ID checked: there a late answer to the timed out request is dropped.
      */
     private readonly keepConnectionOnTimeout: boolean;
+    /**
+     * With `writeFcFallback`: the function code that worked for a holding register after the other one failed,
+     * keyed `deviceId:address`. Used for every further write of the register until the restart (issue #811)
+     */
+    private readonly learnedWriteFc = new Map<string, 6 | 16>();
 
     private readonly showDebug: boolean;
 
@@ -470,12 +475,21 @@ export class Master {
      * socket (a cheap resend); the connection is only torn down and re-established if it actually dropped
      * (`sessionDead`). Returns the first successful result, or throws the last error once every attempt (or a
      * non-retryable device exception) fails. `errorText` renders one log line for a failed attempt.
+     *
+     * `switchOp` is asked after every failed attempt. If it returns true, it has changed what `doOp` sends (e.g. the
+     * function code of a write, issue #811) and the operation is sent once more: this extra attempt does not count
+     * as a retry and is made also for a device exception and with `maxRetries` 0.
      */
-    async #retryable<T>(maxRetries: number, errorText: (err: unknown) => string, doOp: () => Promise<T>): Promise<T> {
+    async #retryable<T>(
+        maxRetries: number,
+        errorText: (err: unknown) => string,
+        doOp: () => Promise<T>,
+        switchOp?: (err: unknown) => boolean,
+    ): Promise<T> {
         // Authoritative bound on retries (the admin allows 0..3): even a direct lib caller passing a larger count is
         // capped here, so one silent device cannot stall the polling cycle for long (issue #432).
         const max = Math.min(3, Math.max(0, Math.floor(Number(maxRetries) || 0)));
-        if (max <= 0) {
+        if (max <= 0 && !switchOp) {
             return await doOp();
         }
 
@@ -489,6 +503,8 @@ export class Master {
         let silent = false;
         try {
             let attempt = 0;
+            // the operation was sent before: a resend needs a live socket
+            let resend = false;
             for (;;) {
                 try {
                     // Ensure a live socket before sending: reconnect only when the session actually dropped.
@@ -498,14 +514,20 @@ export class Master {
                     }
                     // A retry must have a live socket; if reconnection did not bring one up, fail fast (instead
                     // of queueing into a dead FIFO that would never be flushed) and count it as an attempt.
-                    if (attempt > 0 && !this.connected) {
+                    if (resend && !this.connected) {
                         throw new Error('no connection for retry');
                     }
+                    resend = true;
                     const result = await doOp();
                     // the device answered, so the connection is alive
                     this.silentDuringRetry = false;
                     return result;
                 } catch (err) {
+                    if (switchOp?.(err)) {
+                        // sent once more with the changed operation; a dropped session is re-established above
+                        await this.#waitAsync(retryInterval);
+                        continue;
+                    }
                     const retryable = this.#isRetryable(err);
                     if (!retryable || attempt >= max) {
                         // A dead-socket failure needs the connection torn down and re-established; a Modbus
@@ -1283,6 +1305,8 @@ export class Master {
         try {
             // The actual I/O, deferred so a failed write can be re-sent as a whole (see #retryable).
             let doWrite: (() => Promise<unknown>) | undefined;
+            // Changes the function code of `doWrite` after a failed attempt (writeFcFallback, issue #811)
+            let switchFc: ((err: unknown) => boolean) | undefined;
 
             if (type === 'coils') {
                 if (val === 'true' || val === true) {
@@ -1317,35 +1341,81 @@ export class Master {
                     this.adapter.log.error('No type defined for write.');
                     return;
                 }
-                // FC16
-                if (
-                    this.options.config.onlyUseWriteMultipleRegisters ||
-                    (obj.native.len > 1 && !this.options.config.doNotUseWriteMultipleRegisters)
-                ) {
-                    const hrBuffer = writeValue(obj.native.type, val as string | number, obj.native.len);
+                const buffer = writeValue(obj.native.type, val as string | number, obj.native.len);
+                const { deviceId, address } = obj.native;
+                const key = `${deviceId}:${address}`;
 
-                    doWrite = () =>
-                        modbusClient.writeMultipleRegisters(obj.native.deviceId, obj.native.address, hrBuffer);
-                } else {
-                    // FC06
-                    const buffer = writeValue(obj.native.type, val as number, 1);
-
-                    if (obj.native.len > 1) {
-                        doWrite = async () => {
-                            for (let r = 0; r < obj.native.len / 2; r++) {
-                                const subBuffer = buffer.subarray(r * 2, r * 2 + 2);
-                                await modbusClient.writeSingleRegister(
-                                    obj.native.deviceId,
-                                    obj.native.address + r,
-                                    subBuffer,
-                                );
+                const write = (fc: 6 | 16): Promise<unknown> => {
+                    if (fc === 16) {
+                        return modbusClient.writeMultipleRegisters(deviceId, address, buffer);
+                    }
+                    if (buffer.length <= 2) {
+                        return modbusClient.writeSingleRegister(deviceId, address, buffer);
+                    }
+                    // FC6 writes one register per request: all of them, not only the first one
+                    return (async () => {
+                        for (let r = 0; r * 2 < buffer.length; r++) {
+                            if (r) {
                                 await this.#waitAsync(this.options.config.writeInterval);
                             }
-                        };
-                    } else {
-                        doWrite = () =>
-                            modbusClient.writeSingleRegister(obj.native.deviceId, obj.native.address, buffer);
-                    }
+                            await modbusClient.writeSingleRegister(
+                                deviceId,
+                                address + r,
+                                buffer.subarray(r * 2, r * 2 + 2),
+                            );
+                        }
+                    })();
+                };
+
+                // The function code: the one of the register, the one learned at runtime, or the instance settings
+                const ownFc = obj.native.wfc === 6 || obj.native.wfc === 16 ? (obj.native.wfc as 6 | 16) : undefined;
+                const learnedFc = this.learnedWriteFc.get(key);
+                const defaultFc: 6 | 16 =
+                    this.options.config.onlyUseWriteMultipleRegisters ||
+                    (obj.native.len > 1 && !this.options.config.doNotUseWriteMultipleRegisters)
+                        ? 16
+                        : 6;
+                const fc = ownFc ?? learnedFc ?? defaultFc;
+
+                if (!ownFc && !learnedFc && this.options.config.writeFcFallback) {
+                    // A device may support only one of FC6 and FC16, and that per register (issue #811): if the
+                    // write times out or is rejected with ILLEGAL FUNCTION, it is sent once more with the other one
+                    const otherFc: 6 | 16 = fc === 16 ? 6 : 16;
+                    let useOther = false;
+                    let switched = false;
+                    doWrite = async () => {
+                        if (!useOther) {
+                            return write(fc);
+                        }
+                        const result = await write(otherFc);
+                        this.learnedWriteFc.set(key, otherFc);
+                        this.adapter.log.info(
+                            `${id} (unit ${deviceId}, holding register ${address}) is written with FC${otherFc} from now ` +
+                                `on: the device did not take FC${fc}. Set "FC${otherFc}" for this register to skip the ` +
+                                'first attempt after a restart',
+                        );
+                        return result;
+                    };
+                    switchFc = err => {
+                        if (switched) {
+                            // the other function code failed too: retries (if any) use the first one again
+                            useOther = false;
+                            return false;
+                        }
+                        const e = err as { exceptionCode?: number } | null;
+                        if (!this.#isRetryable(err) && e?.exceptionCode !== 0x01) {
+                            return false;
+                        }
+                        switched = true;
+                        useOther = true;
+                        this.adapter.log.info(
+                            `Write of ${id} (unit ${deviceId}, holding register ${address}) with FC${fc} failed: ` +
+                                `${formatError(err)}. Trying FC${otherFc}`,
+                        );
+                        return true;
+                    };
+                } else {
+                    doWrite = () => write(fc);
                 }
             }
 
@@ -1356,6 +1426,7 @@ export class Master {
                     err =>
                         `Cannot write value ${val} to ${id} (unit ${obj.native.deviceId}, ${type} address ${obj.native.address}): ${formatError(err)}`,
                     doWrite,
+                    switchFc,
                 );
                 // A register that is not polled is never read back: the written value is the known value. Without
                 // it the state was acknowledged with null and a cyclic write of the register stopped

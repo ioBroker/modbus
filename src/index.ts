@@ -61,6 +61,7 @@ const defaultParams = {
     doNotRoundAddressToWord: false,
     doNotUseWriteMultipleRegisters: false,
     onlyUseWriteMultipleRegisters: false,
+    writeFcFallback: false,
     writeInterval: 0,
     readInterval: 0,
     disableLogging: false,
@@ -703,6 +704,7 @@ export default class ModbusAdapter extends Adapter {
                     params.doNotUseWriteMultipleRegisters === true || params.doNotUseWriteMultipleRegisters === 'true',
                 onlyUseWriteMultipleRegisters:
                     params.onlyUseWriteMultipleRegisters === true || params.onlyUseWriteMultipleRegisters === 'true',
+                writeFcFallback: params.writeFcFallback === true || params.writeFcFallback === 'true',
             },
             devices: {},
             objects: this.objects,
@@ -1047,6 +1049,11 @@ export default class ModbusAdapter extends Adapter {
                     if (regType === 'holdingRegs') {
                         this.objects[id].native.poll = regs[i].poll;
                         this.objects[id].common.read = !!regs[i].poll;
+                        // function code for writes, if the register has its own (issue #811)
+                        const wfc = parseInt(regs[i].wfc as string, 10);
+                        if (wfc === 6 || wfc === 16) {
+                            this.objects[id].native.wfc = wfc;
+                        }
                     }
                 }
             }
