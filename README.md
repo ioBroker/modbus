@@ -223,6 +223,8 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@Schimi1983) A formula of a register is prepared once and not again on every poll, which takes less time per poll. A formula with an error is reported once in the log and not on every poll
 ### 7.13.0 (2026-12-05)
 - (@Schimi1983) "Write interval" is kept between all writes. It was kept only between writes that were already waiting: a write that came after the others were done was sent at once, and one that came while another write was on the way was sent at the same time
 - (@GermanBluefox) Function code for writes of holding registers per register (ioBroker.modbus issue #811): `wfc` = `6` or `16` overrides the instance settings for this register. The template TSV files of holding registers may have the column `wfc`
