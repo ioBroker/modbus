@@ -14,11 +14,11 @@ updates:
       timezone: Europe/Berlin
     open-pull-requests-limit: 20
     versioning-strategy: increase
-  - package-ecosystem: npm
-    directory: "/src"
-    schedule:
-      interval: monthly
-      time: "04:00"
-      timezone: Europe/Berlin
-    open-pull-requests-limit: 20
-    versioning-strategy: increase
+    # @types/node follows the lowest supported Node.js version, TypeScript is updated by hand
+    ignore:
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
