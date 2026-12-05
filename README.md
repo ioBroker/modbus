@@ -190,6 +190,22 @@ Notes:
 - Every read produces one state write **per covered register**. With a fast master and many mapped registers this is a noticeable amount of state traffic — enable the notifications only for the register types you actually evaluate.
 - Switching a flag off removes the corresponding part of the `readNotify` tree on the next adapter start.
 
+## Function code for writes of holding registers
+
+A holding register is written with FC6 (write single register, one request per register) or FC16 (write multiple registers). Which one is used:
+
+1. `wfc` of the register: `6` or `16`. Empty = as the instance settings say.
+2. With `writeFcFallback`: the function code that worked for this register before, see below.
+3. The instance settings: FC16 with `onlyUseWriteMultipleRegisters` and for registers longer than one word (unless `doNotUseWriteMultipleRegisters`), FC6 otherwise.
+
+Some devices take only one of them, and that per register: e.g. one register can be written only with FC16 and another one only with FC6 (ioBroker.modbus issue #811). Give such registers their own `wfc`, or set `writeFcFallback` (master): a write of a register without `wfc` that times out or is answered with `ILLEGAL FUNCTION` is sent once more with the other function code. If that works, the register is written with it until the adapter restarts, and the log says which `wfc` to set to skip the first attempt. If it fails too, nothing is learned and the error of the second attempt is logged.
+
+Notes:
+
+- The first write of such a register takes longer: it waits for the timeout of the first attempt.
+- If only the answer to the first attempt was lost, the device gets the value twice. That does not matter for a setpoint, but it can for a register that triggers an action. `writeFcFallback` is off by default.
+- FC6 writes a value longer than one word register by register, so the device can see the first half before the second one.
+
 ## Serial port
 
 If you want to use serial port, you have to include `serialport` package into 'package.json' of your adapter, because `@iobroker/modbus` does not have this dependency by default.
@@ -209,6 +225,9 @@ There are some programs in folder `test` to test the TCP communication:
 -->
 ### **WORK IN PROGRESS**
 - (@Schimi1983) "Write interval" is kept between all writes. It was kept only between writes that were already waiting: a write that came after the others were done was sent at once, and one that came while another write was on the way was sent at the same time
+- (@GermanBluefox) Function code for writes of holding registers per register (ioBroker.modbus issue #811): `wfc` = `6` or `16` overrides the instance settings for this register. The template TSV files of holding registers may have the column `wfc`
+- (@GermanBluefox) New parameter `writeFcFallback` (master, off by default): a write of a holding register without `wfc` that times out or is answered with `ILLEGAL FUNCTION` is sent once more with the other function code (FC6 <-> FC16). If that works, the register is written with it until the restart, and the log names the `wfc` to set
+- (@GermanBluefox) FC6 writes every register of a value that is longer than one register (`doNotUseWriteMultipleRegisters`). Only the first register of a 32-bit value was written, and only half of the registers of a longer one
 
 ### 7.12.2 (2026-12-05)
 - (@Schimi1983) "Max address gap to combine" splits the read blocks also before a long register (e.g. a string). The gap was bridged, the block read registers that are not configured, and a device that does not have them rejected the whole block ("Illegal data address")

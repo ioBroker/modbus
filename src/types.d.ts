@@ -72,6 +72,11 @@ export interface Register {
     rp?: boolean;
     /** Cyclic-write: if true, the holding register value is re-written on every poll cycle */
     cw?: boolean;
+    /**
+     * Holding registers: function code for writes. 6 = write single register (FC6, one request per register),
+     * 16 = write multiple registers (FC16). Empty = as the instance settings say (issue #811)
+     */
+    wfc?: '' | '6' | '16' | 6 | 16;
     /** Read-calculate: if true, the value is calculated from a formula on each read */
     rc?: boolean;
     /** Number of Modbus registers (16-bit words) this entry occupies. Default is 1 */
@@ -167,6 +172,12 @@ export interface Options {
         writeInterval: number;
         doNotUseWriteMultipleRegisters: boolean;
         onlyUseWriteMultipleRegisters: boolean;
+        /**
+         * Master: a write of a holding register without its own function code (`wfc`) that times out or is answered
+         * with ILLEGAL FUNCTION is sent once more with the other function code (FC6 <-> FC16). If that works, the
+         * register is written with it until the adapter restarts (issue #811)
+         */
+        writeFcFallback?: boolean;
         multiDeviceId?: boolean;
         /**
          * Per-device settings, keyed by Modbus device/unit ID (issue #605).
@@ -337,6 +348,11 @@ export interface ModbusParameters {
     doNotUseWriteMultipleRegisters?: boolean | 'true';
     /** Only use WriteMultipleRegisters (FC16) for all holding register writes */
     onlyUseWriteMultipleRegisters?: boolean | 'true';
+    /**
+     * Master: a holding register write that times out or is answered with ILLEGAL FUNCTION is sent once more with
+     * the other function code (FC6 <-> FC16), which is then kept for this register until the restart (issue #811)
+     */
+    writeFcFallback?: boolean | 'true';
     /** Interval in ms to check for queued write operations (master mode) */
     writeInterval?: number | string;
     /** Interval in ms between read cycles (master mode). 0 = continuous polling */
@@ -491,6 +507,8 @@ export interface ModbusParametersTyped extends ModbusParameters {
     doNotUseWriteMultipleRegisters: boolean | 'true';
     /** Only use WriteMultipleRegisters (FC16) function for writing holding registers */
     onlyUseWriteMultipleRegisters: boolean | 'true';
+    /** Retry a failed holding register write once with the other function code and keep it (issue #811) */
+    writeFcFallback?: boolean | 'true';
 
     /** Disable logging of errors and info */
     disableLogging: boolean;
