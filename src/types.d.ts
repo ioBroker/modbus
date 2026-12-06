@@ -42,7 +42,10 @@ export type RegisterEntryType =
     | 'uint64bestr'
     | 'uint64lestr'
     | 'doublebe'
-    | 'doublele';
+    | 'doublele'
+    // double with the four registers in reverse order (GH EF CD AB) / with the bytes of each register swapped (BA DC FE HG)
+    | 'doublesw'
+    | 'doublesb';
 
 /** Definition of one Modbus register */
 export interface Register {

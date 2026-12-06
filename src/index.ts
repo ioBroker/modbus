@@ -173,6 +173,8 @@ export default class ModbusAdapter extends Adapter {
         floatsb: 2,
         doublebe: 4,
         doublele: 4,
+        doublesw: 4,
+        doublesb: 4,
         string: 0,
         stringle: 0,
         string16: 0,

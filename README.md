@@ -223,6 +223,9 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@GermanBluefox) New register types `doublesw` (double with the four registers in reverse order: GH EF CD AB) and `doublesb` (double with the two bytes of each register swapped: BA DC FE HG), like `floatsw`/`floatsb` for 32-bit (ioBroker.modbus issue #351)
+
 ### 7.13.1 (2026-12-06)
 - (@Schimi1983) A formula of a register is prepared once and not again on every poll, which takes less time per poll. A formula with an error is reported once in the log and not on every poll
 - (@Schimi1983) The states of the adapter itself get official roles: `info.pollTime`, `info.adapterStarts` and the read counters under `readNotify` get the role `value`. `info.adapterStarts` is read-only, as only the adapter counts it

@@ -1,4 +1,4 @@
-import { extractValue, writeValue, stringRegisterTypes } from './common';
+import { extractValue, writeValue, stringRegisterTypes, floatRegisterTypes } from './common';
 import type { ModbusUnitBuffers } from './modbus/modbus-server-core';
 import ModbusServerSerial from './modbus/transports/modbus-server-serial';
 import ModbusServerTcp from './modbus/transports/modbus-server-tcp';
@@ -112,13 +112,7 @@ export default class Slave {
         }
 
         if (this.objects[id].native.float === undefined) {
-            this.objects[id].native.float =
-                this.objects[id].native.type === 'floatle' ||
-                this.objects[id].native.type === 'floatbe' ||
-                this.objects[id].native.type === 'floatsw' ||
-                this.objects[id].native.type === 'doublele' ||
-                this.objects[id].native.type === 'doublebe' ||
-                this.objects[id].native.type === 'floatsb';
+            this.objects[id].native.float = floatRegisterTypes.includes(this.objects[id].native.type);
         }
         let val;
         let buffer;

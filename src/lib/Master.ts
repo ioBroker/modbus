@@ -1,5 +1,5 @@
 import type { DeviceMasterOption, MasterDevice, Options, RegisterInternal, RegisterType } from '../types';
-import { extractValue, writeValue, stringRegisterTypes, formatError } from './common';
+import { extractValue, writeValue, stringRegisterTypes, floatRegisterTypes, formatError } from './common';
 import type { ModbusReadResultBinary, TrashedRequestInfo } from './modbus/modbus-client-core';
 import ModbusClientSerial from './modbus/transports/modbus-client-serial';
 import ModbusClientTcp from './modbus/transports/modbus-client-tcp';
@@ -1361,13 +1361,7 @@ export class Master {
                 doWrite = () => modbusClient.writeSingleCoil(obj.native.deviceId, obj.native.address, coilVal);
             } else if (type === 'holdingRegs') {
                 if (obj.native.float === undefined) {
-                    obj.native.float =
-                        obj.native.type === 'floatle' ||
-                        obj.native.type === 'floatbe' ||
-                        obj.native.type === 'floatsw' ||
-                        obj.native.type === 'doublele' ||
-                        obj.native.type === 'doublebe' ||
-                        obj.native.type === 'floatsb';
+                    obj.native.float = floatRegisterTypes.includes(obj.native.type);
                 }
 
                 if (!stringRegisterTypes.includes(obj.native.type)) {

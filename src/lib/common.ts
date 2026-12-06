@@ -75,6 +75,39 @@ export function formatError(err: unknown): string {
     return parts.length ? parts.join(' - ') : JSON.stringify(err);
 }
 
+/**
+ * Register types that carry a floating point number. A value written to them is not rounded to an
+ * integer after factor/offset are taken away.
+ */
+export const floatRegisterTypes: RegisterEntryType[] = [
+    'floatbe',
+    'floatle',
+    'floatsw',
+    'floatsb',
+    'doublebe',
+    'doublele',
+    'doublesw',
+    'doublesb',
+];
+
+/**
+ * Order of the 8 bytes of a double on the wire, as indexes into its big-endian form ABCDEFGH.
+ * Both orders are their own inverse, so the same table converts in both directions.
+ * - `doublesw`: the four registers in reverse order, each register big-endian: GH EF CD AB
+ * - `doublesb`: the registers in big-endian order, the two bytes of each register swapped: BA DC FE HG
+ */
+const DOUBLE_BYTE_ORDER: Record<'doublesw' | 'doublesb', number[]> = {
+    doublesw: [6, 7, 4, 5, 2, 3, 0, 1],
+    doublesb: [1, 0, 3, 2, 5, 4, 7, 6],
+};
+
+/** Reorder 8 bytes of a double between the wire order of `type` and big-endian (both directions). */
+function reorderDouble(type: 'doublesw' | 'doublesb', source: Buffer, offset: number): Buffer {
+    const result = Buffer.alloc(8);
+    DOUBLE_BYTE_ORDER[type].forEach((from, to) => (result[to] = source[offset + from]));
+    return result;
+}
+
 export function extractValue(type: RegisterEntryType, len: number, buffer: Buffer, offset: number): string | number {
     let buf: Buffer;
     let _len: number;
@@ -180,6 +213,9 @@ export function extractValue(type: RegisterEntryType, len: number, buffer: Buffe
             return buffer.readDoubleBE(offset * 2);
         case 'doublele':
             return buffer.readDoubleLE(offset * 2);
+        case 'doublesw':
+        case 'doublesb':
+            return reorderDouble(type, buffer, offset * 2).readDoubleBE(0);
         case 'string':
             // find length
             _len = 0;
@@ -431,6 +467,12 @@ export function writeValue(type: RegisterEntryType, value: number | string, len?
         case 'doublele':
             buffer = Buffer.alloc(8);
             buffer.writeDoubleLE(value as number, 0);
+            break;
+        case 'doublesw':
+        case 'doublesb':
+            buffer = Buffer.alloc(8);
+            buffer.writeDoubleBE(value as number, 0);
+            buffer = reorderDouble(type, buffer, 0);
             break;
         case 'string':
             if (value === null) {

@@ -16,7 +16,13 @@
  * Assertions use node:assert only (no chai). Nothing here touches the network or js-controller.
  */
 import assert from 'node:assert';
-import { extractValue, writeValue, stringRegisterTypes, variableLengthStringTypes } from '../src/lib/common';
+import {
+    extractValue,
+    writeValue,
+    stringRegisterTypes,
+    variableLengthStringTypes,
+    floatRegisterTypes,
+} from '../src/lib/common';
 import type { RegisterEntryType } from '../src/types';
 
 /** writeValue -> hex, for byte-exact assertions on the wire format. */
@@ -148,6 +154,40 @@ describe('codec: signed int8 in a 16-bit register', () => {
     });
 });
 
+describe('codec: double with swapped registers or bytes (issue ioBroker.modbus#351)', () => {
+    // 123.456 as big-endian double: 40 5e | dd 2f | 1a 9f | be 77 (registers AB CD EF GH)
+    it('doublesw puts the four registers in reverse order (GH EF CD AB)', () => {
+        assert.strictEqual(hex('doublesw', 123.456), 'be771a9fdd2f405e');
+        assert.strictEqual(extractValue('doublesw', 4, Buffer.from('be771a9fdd2f405e', 'hex'), 0), 123.456);
+    });
+
+    it('doublesb swaps the two bytes of each register (BA DC FE HG)', () => {
+        assert.strictEqual(hex('doublesb', 123.456), '5e402fdd9f1a77be');
+        assert.strictEqual(extractValue('doublesb', 4, Buffer.from('5e402fdd9f1a77be', 'hex'), 0), 123.456);
+    });
+
+    it('reads at a register offset inside a larger block', () => {
+        // one register before the value and one after it, as in a polled block
+        const block = Buffer.from('ffff' + 'be771a9fdd2f405e' + 'ffff', 'hex');
+        assert.strictEqual(extractValue('doublesw', 4, block, 1), 123.456);
+        const blockSb = Buffer.from('0000' + '5e402fdd9f1a77be' + '0000', 'hex');
+        assert.strictEqual(extractValue('doublesb', 4, blockSb, 1), 123.456);
+    });
+
+    it('round-trips negative and fractional values', () => {
+        for (const value of [-0.1, 0, 1, -1234567.890625, 1e300, Number.MIN_VALUE]) {
+            assert.strictEqual(roundTrip('doublesw', value), value);
+            assert.strictEqual(roundTrip('doublesb', value), value);
+        }
+    });
+
+    it('moves whole registers (sw) or the bytes inside a register (sb), not the bits of the value', () => {
+        // 1.5 = 3ff8 0000 0000 0000: only the first register is non-zero, so doublesw moves it to the end
+        assert.strictEqual(hex('doublesw', 1.5), '0000000000003ff8');
+        assert.strictEqual(hex('doublesb', 1.5), 'f83f000000000000');
+    });
+});
+
 describe('codec: register type tables', () => {
     it('treats every variable-length string type as a string type', () => {
         for (const type of variableLengthStringTypes) {
@@ -163,6 +203,14 @@ describe('codec: register type tables', () => {
                 `${type} has a fixed length of 4 registers and must not take a user-defined len`,
             );
         }
+    });
+
+    it('keeps the fraction of every float type (no rounding on write)', () => {
+        for (const type of floatRegisterTypes) {
+            assert.ok(!stringRegisterTypes.includes(type), `${type} must be scaled with factor/offset`);
+            assert.strictEqual(roundTrip(type, 0.5), 0.5, `${type} must keep 0.5`);
+        }
+        assert.ok(floatRegisterTypes.includes('doublesw') && floatRegisterTypes.includes('doublesb'));
     });
 
     it('decodes every string type to a string', () => {
