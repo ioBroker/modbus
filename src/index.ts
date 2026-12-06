@@ -1119,7 +1119,7 @@ export default class ModbusAdapter extends Adapter {
                     type: 'state',
                     common: {
                         name: reg.description || reg.id,
-                        role: 'state',
+                        role: 'value',
                         type: 'number',
                         read: true,
                         write: false,
@@ -1583,7 +1583,7 @@ export default class ModbusAdapter extends Adapter {
                         common: {
                             name: 'Poll time',
                             type: 'number',
-                            role: '',
+                            role: 'value',
                             write: false,
                             read: true,
                             def: 0,
@@ -1744,20 +1744,19 @@ export default class ModbusAdapter extends Adapter {
         }
 
         if (options.config.slave) {
-            if (!(await this.getObjectAsync('info.adapterStarts'))) {
-                await this.setObjectAsync('info.adapterStarts', {
-                    type: 'state',
-                    common: {
-                        name: 'Adapter start count',
-                        role: 'state',
-                        type: 'number',
-                        read: true,
-                        write: true,
-                        def: 0,
-                    },
-                    native: {},
-                });
-            }
+            // extended also when it exists, so objects created by older versions get the role and write flag too
+            await this.createExtendObject('info.adapterStarts', {
+                type: 'state',
+                common: {
+                    name: 'Adapter start count',
+                    role: 'value',
+                    type: 'number',
+                    read: true,
+                    write: false,
+                    def: 0,
+                },
+                native: {},
+            } as ioBroker.StateObject);
             const startsState = await this.getStateAsync('info.adapterStarts');
             await this.setStateAsync('info.adapterStarts', ((startsState?.val as number) || 0) + 1, true);
             newObjects.push(`${this.namespace}.info.adapterStarts`);
