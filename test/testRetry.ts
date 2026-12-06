@@ -383,6 +383,74 @@ describe('Master block-read retries', function () {
         );
     });
 
+    it('keeps the socket and cheap-resends on timeout when retries are configured with ignoreTransactionId', async () => {
+        const capture = {
+            warns: [] as string[],
+            infos: [] as string[],
+            states: [] as Array<{ id: string; val: unknown }>,
+        };
+        const requests: RequestInfo[] = [];
+        let connectionCount = 0;
+        let addr72Requests = 0;
+
+        // The reported scenario: ignoreTransactionId=true (the device does not echo transaction IDs) together
+        // with configured read retries. A timeout must keep the socket - keepConnectionOnTimeout is derived
+        // from the retry configuration - and the retry must cheap-resend on the SAME connection, with no
+        // teardown and no reconnect. keepConnectionOnTimeout is intentionally NOT set here.
+        server = createServer((socket: Socket) => {
+            const connection = ++connectionCount;
+            socket.on('error', () => {
+                /* ignore */
+            });
+            socket.on('data', data => {
+                while (data.length >= 12) {
+                    const transactionId = data.readUInt16BE(0);
+                    const unitId = data.readUInt8(6);
+                    const address = data.readUInt16BE(8);
+                    const count = data.readUInt16BE(10);
+                    requests.push({ connection, unitId, address, count });
+                    if (address === 72) {
+                        addr72Requests += 1;
+                        if (addr72Requests >= 2) {
+                            socket.write(buildFc4Response(transactionId, unitId, count));
+                        }
+                    }
+                    break;
+                }
+            });
+        });
+        await new Promise<void>(resolve => server.listen(0, HOST, resolve));
+        const port = (server.address() as { port: number }).port;
+
+        const options = makeOptions(port, 3);
+        (options.config as unknown as { ignoreTransactionId?: boolean }).ignoreTransactionId = true;
+        master = new Master(options, makeFakeAdapter(capture));
+        master.start();
+
+        const deadline = Date.now() + 20_000;
+        while (!capture.states.some(s => s.id === 'inputRegisters.1.72') && Date.now() < deadline) {
+            await wait(25);
+        }
+        await wait(100);
+
+        assert.ok(
+            capture.states.some(s => s.id === 'inputRegisters.1.72'),
+            `expected the recovered value to be stored, states=${JSON.stringify(capture.states)} requests=${JSON.stringify(requests)}`,
+        );
+        // One retry was needed; the second attempt recovered.
+        assert.ok(capture.infos.some(w => w.includes('[retry/1/3]')), 'expected a [retry/1/3] log');
+        assert.ok(!capture.infos.some(w => w.includes('[retry/2/3]')), 'no [retry/2/3] expected on recovery');
+        // Cheap resend: every attempt for address 72 went over a single TCP connection (no teardown, no reconnect).
+        const addrRequests = requests.filter(r => r.address === 72);
+        assert.ok(addrRequests.length >= 2, `expected >=2 attempts for address 72, got ${JSON.stringify(requests)}`);
+        const connections = new Set(addrRequests.map(r => r.connection));
+        assert.strictEqual(
+            connections.size,
+            1,
+            `expected all retries on one connection with ignoreTransactionId, got ${JSON.stringify([...connections])}`,
+        );
+    });
+
     it('re-sends a failed write and gives up after exhausting all attempts', async () => {
         const capture = {
             warns: [] as string[],
