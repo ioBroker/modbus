@@ -223,7 +223,7 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 7.14.0 (2026-12-06)
 - (@GermanBluefox) New register types `doublesw` (double with the four registers in reverse order: GH EF CD AB) and `doublesb` (double with the two bytes of each register swapped: BA DC FE HG), like `floatsw`/`floatsb` for 32-bit (ioBroker.modbus issue #351)
 
 ### 7.13.1 (2026-12-06)
