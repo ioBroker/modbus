@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createConnection, createServer, type AddressInfo } from 'node:net';
+import { createConnection, type AddressInfo } from 'node:net';
 import ModbusServerTcp from '../src/lib/modbus/transports/modbus-server-tcp';
 
 const read = (transaction: number, unit: number): Buffer => {
@@ -15,11 +15,7 @@ describe('Strict TCP unit ID filtering', () => {
         it(`preserves expected routing with strict filtering ${strictUnitId}`, async () => {
             const warnings: string[] = [];
             const noop = (): void => {};
-            const probe = createServer();
-            probe.listen(0, '127.0.0.1');
-            await once(probe, 'listening');
-            const port = (probe.address() as AddressInfo).port;
-            await new Promise<void>(resolve => probe.close(() => resolve()));
+            const port = 15505;
             const server = new ModbusServerTcp({
                 logger: {
                     debug: noop,
@@ -46,12 +42,18 @@ describe('Strict TCP unit ID filtering', () => {
                 socket.write(foreign.subarray(0, 5));
                 const foreignResponse = Buffer.from('00030000006b150368' + '00'.repeat(104), 'hex');
                 socket.write(
-                    Buffer.concat([foreign.subarray(5), ...(strictUnitId ? [foreignResponse] : []), read(2, 25)]),
+                    Buffer.concat([
+                        foreign.subarray(5),
+                        ...(strictUnitId ? [foreignResponse] : []),
+                        read(4, 0),
+                        read(5, 255),
+                        read(2, 25),
+                    ]),
                 );
                 await new Promise<void>((resolve, reject) => {
                     const timer = setTimeout(() => reject(new Error('No expected response')), 1500);
                     const check = (): void => {
-                        if (received.length >= (strictUnitId ? 11 : 22)) {
+                        if (received.length >= (strictUnitId ? 11 : 44)) {
                             clearTimeout(timer);
                             resolve();
                         } else {
@@ -61,7 +63,13 @@ describe('Strict TCP unit ID filtering', () => {
                     check();
                 });
                 await new Promise(resolve => setTimeout(resolve, 50));
-                assert.equal(received.length, strictUnitId ? 11 : 22);
+                assert.equal(received.length, strictUnitId ? 11 : 44);
+                if (!strictUnitId) {
+                    assert.deepEqual(
+                        [0, 11, 22, 33].map(offset => received.readUInt16BE(offset)),
+                        [1, 4, 5, 2],
+                    );
+                }
                 assert.equal(received.readUInt16BE(received.length - 11), 2);
                 assert.equal(received[received.length - 5], 25);
                 assert.equal(received.readUInt16BE(received.length - 2), 25);
