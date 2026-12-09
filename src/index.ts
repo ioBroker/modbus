@@ -47,6 +47,7 @@ const defaultParams = {
     maxBoolBlock: 128,
     maxGap: 10,
     multiDeviceId: false,
+    strictUnitId: false,
     pulseTime: 1000,
     waitTime: 50,
     disInputsOffset: 10001,
@@ -791,6 +792,7 @@ export default class ModbusAdapter extends Adapter {
             options.config.keepAliveInterval = parseInt(params.keepAliveInterval as string, 10) || 0;
         }
 
+        options.config.strictUnitId = params.strictUnitId === true || params.strictUnitId === 'true';
         options.config.disableLogging = params.disableLogging;
         options.config.enableSanitization = !!params.enableSanitization;
         options.config.keepConnectionOnTimeout =

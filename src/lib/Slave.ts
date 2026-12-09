@@ -252,6 +252,7 @@ export default class Slave {
 
                 this.modbusServer = new ModbusServerTcp({
                     logger: logWrapper,
+                    strictUnitId: this.options.config.strictUnitId,
                     tcp: {
                         port: serverTcp.port || 502,
                         hostname: serverTcp.ip || '0.0.0.0',
