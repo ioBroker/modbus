@@ -118,6 +118,14 @@ If the value of `deviceType` is `data/holdingRegs.tsv` or `data/holdingRegs` the
 
 If the value of `deviceType` is `data/m100.tsv` or `data/m100` the adapter will search for files `<adapterDirectory>/data/m100coils.tsv`, `<adapterDirectory>/data/m100disInputs.tsv`, `<adapterDirectory>/data/m100inputRegs.tsv`, `<adapterDirectory>/data/m100holdingRegs.tsv`
 
+## Device IDs and TCP server filtering
+
+The `params.multiDeviceId` option allows registers to be assigned to different Modbus device IDs, for example when a master polls several devices and exposes their data through its TCP proxy.
+
+Set `params.strictUnitId: true` to make the built-in Modbus TCP server (slave or proxy) silently discard complete frames addressed to any unit ID that it does not serve. This is useful with transparent RTU-to-TCP gateways on shared RS485 buses, where the server may receive requests and responses for other devices. Discarded frames generate neither a Modbus exception response nor a warning.
+
+The option defaults to `false` and does not affect the serial server or the master transport. With strict filtering enabled, unit IDs 0 (broadcast) and 255 (neutral TCP unit ID) are also discarded unless explicitly configured as served IDs. This is intentional: a gateway on a shared bus must not respond to unrelated frames, including broadcasts. Leave the option disabled for TCP masters that rely on the existing fallback to the default unit, including masters sending 255 instead of the configured ID.
+
 ## Signed int8 in 16-bit registers
 
 A Modbus register is 16 bits wide, so an 8-bit value occupies one register and one byte stays unused. Which byte carries the value depends on the endianness suffix:

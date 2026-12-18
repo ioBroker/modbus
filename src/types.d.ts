@@ -182,6 +182,8 @@ export interface Options {
          */
         writeFcFallback?: boolean;
         multiDeviceId?: boolean;
+        /** Silently discard TCP server frames addressed to unconfigured units. */
+        strictUnitId?: boolean;
         /**
          * Per-device settings, keyed by Modbus device/unit ID (issue #605).
          * `timeout` overrides the global `timeout`, `waitTime` overrides the global `waitTime` for that device.
@@ -315,6 +317,7 @@ export interface ModbusParameters {
     maxGap?: number | string;
     /** Enable multiple device IDs — each register can specify its own deviceId */
     multiDeviceId?: boolean | 'true';
+    strictUnitId?: boolean | 'true';
     /** Pulse time for coil writes in ms (master mode) */
     pulseTime?: number | string;
     /** Wait time between two Modbus requests in ms (master mode) */
@@ -446,6 +449,7 @@ export interface ModbusParametersTyped extends ModbusParameters {
     maxGap: number | string;
     /** Use multiple device IDs (for master) */
     multiDeviceId: boolean | 'true';
+    strictUnitId?: boolean | 'true';
 
     /** Timeout of one read/write cycle in ms */
     timeout: number | string;
