@@ -97,10 +97,19 @@ export class Master {
         this.showDebug = adapter.common?.loglevel === 'debug' || adapter.common?.loglevel === 'silly';
 
         const type = options.config.type;
-        const transactionIdChecked =
-            (type === 'tcp' || type === 'udp' || type === 'tcp-ssl') && !options.config.ignoreTransactionId;
-        this.keepConnectionOnTimeout = !!options.config.keepConnectionOnTimeout && transactionIdChecked;
-        if (options.config.keepConnectionOnTimeout && !transactionIdChecked) {
+        const mbapTransport = type === 'tcp' || type === 'udp' || type === 'tcp-ssl';
+        const transactionIdChecked = mbapTransport && !options.config.ignoreTransactionId;
+        // Read/write retries re-send the very same request on the existing socket, so a timeout must not tear
+        // the connection down: with retries configured it is kept on timeout (issue #832's keepConnectionOnTimeout).
+        // A late answer to a timed-out request then either arrives while no request is pending (dropped by the
+        // core) or is taken for the re-send of the same request, and the core rejects answers carrying a
+        // different function code - so the "late answer taken for the next request" concern behind the
+        // ignoreTransactionId guard does not apply to a retry sequence.
+        const retriesConfigured =
+            mbapTransport && (Number(options.config.readRetryCount) > 0 || Number(options.config.writeRetryCount) > 0);
+        this.keepConnectionOnTimeout =
+            (!!options.config.keepConnectionOnTimeout && transactionIdChecked) || retriesConfigured;
+        if (options.config.keepConnectionOnTimeout && !transactionIdChecked && !retriesConfigured) {
             adapter.log.warn(
                 options.config.ignoreTransactionId
                     ? '"keepConnectionOnTimeout" is ignored together with "ignoreTransactionId": a late answer could be taken for the next request'
