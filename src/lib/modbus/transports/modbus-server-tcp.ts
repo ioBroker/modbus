@@ -17,6 +17,8 @@ export default class ModbusServerTcp extends ModbusServerCore {
     private clients: Socket[] = [];
     private buffers = new WeakMap<Socket, Buffer>();
 
+    private readonly strictUnitIds?: Set<number>;
+
     private tcp: {
         port: number;
         hostname: string;
@@ -24,6 +26,7 @@ export default class ModbusServerTcp extends ModbusServerCore {
 
     constructor(
         options: ModbusServerCoreOptions & {
+            strictUnitId?: boolean;
             tcp: {
                 port?: number;
                 hostname?: string;
@@ -31,6 +34,10 @@ export default class ModbusServerTcp extends ModbusServerCore {
         },
     ) {
         super(options);
+        if (options.strictUnitId) {
+            const units = Object.keys(options.units || {}).map(Number);
+            this.strictUnitIds = new Set(units.length ? units : [options.defaultUnitId ?? 1]);
+        }
         this.tcp = {
             port: options.tcp.port || 502,
             hostname: options.tcp.hostname || '0.0.0.0',
@@ -88,14 +95,17 @@ export default class ModbusServerTcp extends ModbusServerCore {
 
                 const pdu = buffer.slice(7, 7 + len - 1);
 
+                buffer = buffer.slice(pdu.length + 7);
+                if (this.strictUnitIds && !this.strictUnitIds.has(request.unitId)) {
+                    continue;
+                }
+
                 // emit data event and let the
                 // listener handle the pdu
 
                 this.fifo.push({ request, pdu, socket });
 
                 this.#flush();
-
-                buffer = buffer.slice(pdu.length + 7, buffer.length);
             }
 
             this.buffers.set(socket, buffer);
