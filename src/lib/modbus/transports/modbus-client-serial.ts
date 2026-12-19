@@ -2,6 +2,7 @@ import crc16modbus from '../../crc16modbus';
 import Put from '../../Put';
 import ModbusClientCore from '../modbus-client-core';
 import ERROR_CODES from './errors';
+import { logFrame } from '../frameLog';
 import type SerialPort from 'serialport';
 let SerialPortClass: any;
 
@@ -115,10 +116,17 @@ export default class ModbusClientSerial extends ModbusClientCore {
                         `unknown function code: 0x${this.buffer[1].toString(16)}, 0x${errorCode.toString(16)}`,
                     );
                 }
+                // An exception response is 5 bytes: unit, FC | 0x80, exception code, CRC
+                logFrame(this.log, 'rsp', this.buffer.subarray(0, this.buffer[1] & 0x80 ? 5 : this.buffer.length), {
+                    rtu: true,
+                });
                 // reset buffer and try again
                 this.buffer = Buffer.alloc(0);
                 break;
             }
+
+            // Log the complete raw frame (unit + PDU + CRC) as it arrives on the wire, also with a wrong CRC.
+            logFrame(this.log, 'rsp', pdu, { rtu: true });
 
             if (!crc16modbus(pdu)) {
                 /* PDU is valid if CRC across whole PDU equals 0, else ignore and do nothing */
@@ -144,7 +152,9 @@ export default class ModbusClientSerial extends ModbusClientCore {
         const crc16 = crc16modbus(buf);
         this.connect();
 
-        this.serialPort?.write(pkt.word16le(crc16).buffer(), err => err && this.emit('error', err));
+        const frame = pkt.word16le(crc16).buffer();
+        logFrame(this.log, 'req', frame, { rtu: true });
+        this.serialPort?.write(frame, err => err && this.emit('error', err));
     };
 
     connect(): void {

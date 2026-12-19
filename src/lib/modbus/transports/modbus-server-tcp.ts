@@ -1,5 +1,6 @@
 import ModbusServerCore, { type ModbusServerCoreOptions } from '../modbus-server-core';
 import Put from '../../Put';
+import { logFrame } from '../frameLog';
 import { createServer, type Socket, type Server } from 'node:net';
 
 export default class ModbusServerTcp extends ModbusServerCore {
@@ -95,6 +96,9 @@ export default class ModbusServerTcp extends ModbusServerCore {
 
                 const pdu = buffer.slice(7, 7 + len - 1);
 
+                // Log the complete raw request (MBAP header + PDU), also one that strictUnitId ignores
+                logFrame(this.log, 'req', buffer.subarray(0, 6 + len), { slave: true });
+
                 buffer = buffer.slice(pdu.length + 7);
                 if (this.strictUnitIds && !this.strictUnitIds.has(request.unitId)) {
                     continue;
@@ -137,6 +141,7 @@ export default class ModbusServerTcp extends ModbusServerCore {
                     .put(response) // the actual pdu
                     .buffer();
 
+                logFrame(this.log, 'rsp', pkt, { slave: true });
                 current.socket.write(pkt);
                 this.setState('ready');
             },

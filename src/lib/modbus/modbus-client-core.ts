@@ -1,29 +1,6 @@
 import { EventEmitter } from 'node:events';
 import Put from '../Put';
-
-const ExceptionMessage: { [error: number]: string } = {
-    0x01: 'ILLEGAL FUNCTION',
-    0x02: 'ILLEGAL DATA ADDRESS',
-    0x03: 'ILLEGAL DATA VALUE',
-    0x04: 'SLAVE DEVICE FAILURE',
-    0x05: 'ACKNOWLEDGE',
-    0x06: 'SLAVE DEVICE BUSY',
-    0x08: 'MEMORY PARITY ERROR',
-    0x0a: 'GATEWAY PATH UNAVAILABLE',
-    0x0b: 'GATEWAY TARGET DEVICE FAILED TO RESPOND',
-};
-
-/** Function code names used in log messages */
-const FUNCTION_NAMES: { [fc: number]: string } = {
-    1: 'read coils',
-    2: 'read discrete inputs',
-    3: 'read holding registers',
-    4: 'read input registers',
-    5: 'write single coil',
-    6: 'write single register',
-    15: 'write multiple coils',
-    16: 'write multiple registers',
-};
+import { EXCEPTION_MESSAGES, FUNCTION_NAMES } from './names';
 
 /**
  * One line description of a request for log messages, e.g.
@@ -339,7 +316,7 @@ export default abstract class ModbusClientCore extends EventEmitter {
 
         // pdu describes an error
         const exceptionCode = pdu.readUInt8(1);
-        const message = ExceptionMessage[exceptionCode];
+        const message = EXCEPTION_MESSAGES[exceptionCode];
 
         const err = {
             errorCode,
@@ -524,7 +501,7 @@ export default abstract class ModbusClientCore extends EventEmitter {
             // This is a ModBus error response for ReadCoils
             const exceptionCode = pdu.readUInt8(1);
 
-            const message = ExceptionMessage[exceptionCode] || `Unknown exception code: ${exceptionCode}`;
+            const message = EXCEPTION_MESSAGES[exceptionCode] || `Unknown exception code: ${exceptionCode}`;
             cb({
                 errorCode: fc,
                 exceptionCode,
@@ -579,7 +556,7 @@ export default abstract class ModbusClientCore extends EventEmitter {
         if (fc === 2 + 0x80) {
             // This is a ModBus error response for ReadDiscreteInputs
             const exceptionCode = pdu.readUInt8(1);
-            const message = ExceptionMessage[exceptionCode] || `Unknown exception code: ${exceptionCode}`;
+            const message = EXCEPTION_MESSAGES[exceptionCode] || `Unknown exception code: ${exceptionCode}`;
             cb({
                 errorCode: fc,
                 exceptionCode,
@@ -637,7 +614,7 @@ export default abstract class ModbusClientCore extends EventEmitter {
         if (fc === 3 + 0x80) {
             // This is a ModBus error response for ReadHoldingRegisters
             const exceptionCode = pdu.readUInt8(1);
-            const message = ExceptionMessage[exceptionCode] || `Unknown exception code: ${exceptionCode}`;
+            const message = EXCEPTION_MESSAGES[exceptionCode] || `Unknown exception code: ${exceptionCode}`;
             cb({
                 errorCode: fc,
                 exceptionCode,
@@ -704,7 +681,7 @@ export default abstract class ModbusClientCore extends EventEmitter {
         if (fc === 4 + 0x80) {
             // This is a ModBus error response for ReadInputRegisters
             const exceptionCode = pdu.readUInt8(1);
-            const message = ExceptionMessage[exceptionCode] || `Unknown exception code: ${exceptionCode}`;
+            const message = EXCEPTION_MESSAGES[exceptionCode] || `Unknown exception code: ${exceptionCode}`;
             cb({
                 errorCode: fc,
                 exceptionCode,

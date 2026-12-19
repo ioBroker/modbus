@@ -3,6 +3,7 @@ import crc16modbus from '../../crc16modbus';
 import { Socket } from 'node:net';
 import ModbusClientCore from '../modbus-client-core';
 import ERROR_CODES from './errors';
+import { logFrame } from '../frameLog';
 
 function toStrArray(buf: Buffer): string {
     if (!buf?.length) {
@@ -142,10 +143,17 @@ export default class ModbusClientTcpRtu extends ModbusClientCore {
                         `unknown function code: 0x${this.buffer[1].toString(16)}, 0x${this.buffer[2].toString(16)}`,
                     );
                 }
+                // An exception response is 5 bytes: unit, FC | 0x80, exception code, CRC
+                logFrame(this.log, 'rsp', this.buffer.subarray(0, this.buffer[1] & 0x80 ? 5 : this.buffer.length), {
+                    rtu: true,
+                });
                 // reset buffer and try again
                 this.buffer = Buffer.alloc(0);
                 break;
             }
+
+            // Log the complete raw frame (unit + PDU + CRC) as it arrives on the wire, also with a wrong CRC.
+            logFrame(this.log, 'rsp', pdu, { rtu: true });
 
             if (!crc16modbus(pdu)) {
                 /* PDU is valid if CRC across whole PDU equals 0, else ignore and do nothing */
@@ -176,7 +184,9 @@ export default class ModbusClientTcpRtu extends ModbusClientCore {
 
         const buf = pkt.buffer();
         const crc16 = crc16modbus(buf);
-        this.socket?.write(pkt.word16le(crc16).buffer());
+        const frame = pkt.word16le(crc16).buffer();
+        logFrame(this.log, 'req', frame, { rtu: true });
+        this.socket?.write(frame);
     };
 
     connect(): void {

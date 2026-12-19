@@ -116,7 +116,7 @@ export default class ModbusClientTCP extends ModbusClientCore {
             const pdu = this.buffer.slice(7, 7 + len - 1);
 
             // Log the complete raw frame (MBAP header + PDU) as it arrives on the wire.
-            logFrame(this.log, 'recv', this.buffer.subarray(0, 6 + len));
+            logFrame(this.log, 'rsp', this.buffer.subarray(0, 6 + len));
 
             if (id !== this.currentRequestId && !this.ignoreTransactionId) {
                 // Answer to another request, e.g. a stale one on a fresh connection or a late answer
@@ -153,7 +153,7 @@ export default class ModbusClientTCP extends ModbusClientCore {
 
         this.currentRequestId = this.reqId;
 
-        logFrame(this.log, 'send', pkt);
+        logFrame(this.log, 'req', pkt);
         this.socket?.write(pkt);
     };
 

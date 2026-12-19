@@ -105,7 +105,7 @@ export default class ModbusClientUDP extends ModbusClientCore {
 
     #onSocketMessage = (msg: Buffer): void => {
         // Log every inbound datagram raw, before any validation, so nothing is missed while debugging.
-        logFrame(this.log, 'recv', msg);
+        logFrame(this.log, 'rsp', msg);
 
         // A UDP datagram carries exactly one complete MBAP + PDU frame, so no stream reassembly.
         if (msg.length <= 8) {
@@ -157,7 +157,7 @@ export default class ModbusClientUDP extends ModbusClientCore {
 
         this.currentRequestId = this.reqId;
 
-        logFrame(this.log, 'send', pkt);
+        logFrame(this.log, 'req', pkt);
         // The socket is connected to the remote peer, so send() needs no explicit address.
         this.socket?.send(pkt, err => {
             if (err) {
