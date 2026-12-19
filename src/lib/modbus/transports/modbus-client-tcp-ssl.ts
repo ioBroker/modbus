@@ -1,5 +1,6 @@
 import { connect, type ConnectionOptions, type TLSSocket } from 'node:tls';
 import ModbusClientCore from '../modbus-client-core';
+import { logFrame } from '../frameLog';
 import Put from '../../Put';
 
 export default class ModbusClientTcpSsl extends ModbusClientCore {
@@ -132,6 +133,9 @@ export default class ModbusClientTcpSsl extends ModbusClientCore {
 
             const pdu = this.buffer.slice(7, 7 + len - 1);
 
+            // Log the complete raw frame (MBAP header + PDU) as it arrives on the wire.
+            logFrame(this.log, 'rsp', this.buffer.subarray(0, 6 + len));
+
             if (id !== this.currentRequestId && !this.ignoreTransactionId) {
                 // Answer to another request, e.g. a stale one on a fresh connection or a late answer
                 // to a timed out request. Taking it would shift every following response (issue #829)
@@ -167,6 +171,7 @@ export default class ModbusClientTcpSsl extends ModbusClientCore {
 
         this.currentRequestId = this.reqId;
 
+        logFrame(this.log, 'req', pkt);
         this.socket?.write(pkt);
     };
 

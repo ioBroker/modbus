@@ -1,5 +1,6 @@
 import ModbusServerCore, { type ModbusServerCoreOptions } from '../modbus-server-core';
 import crc16modbus from '../../crc16modbus';
+import { logFrame } from '../frameLog';
 import type SerialPort from 'serialport';
 
 let SerialPortClass: any;
@@ -127,6 +128,8 @@ export default class ModbusServerSerial extends ModbusServerCore {
                         // Valid frame found
                         const pdu = frameData.slice(1); // Remove address byte to get PDU
 
+                        logFrame(this.log, 'req', this.buffer.subarray(0, frameLength), { rtu: true, slave: true });
+
                         this.fifo.push({
                             address,
                             pdu,
@@ -212,6 +215,8 @@ export default class ModbusServerSerial extends ModbusServerCore {
                 responseFrame,
                 Buffer.from([crcValue & 0xff, (crcValue >> 8) & 0xff]), // Little endian CRC
             ]);
+
+            logFrame(this.log, 'rsp', responseWithCrc, { rtu: true, slave: true });
 
             if (this.serialPort?.isOpen) {
                 this.serialPort.write(responseWithCrc, err => {

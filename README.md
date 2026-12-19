@@ -214,6 +214,18 @@ Notes:
 - If only the answer to the first attempt was lost, the device gets the value twice. That does not matter for a setpoint, but it can for a register that triggers an action. `writeFcFallback` is off by default.
 - FC6 writes a value longer than one word register by register, so the device can see the first half before the second one.
 
+## Raw frames in the log
+
+At log level `silly` every Modbus frame on the wire is logged with what it means, the unit and the raw bytes, for all transports and for master and slave:
+
+```
+silly [modbus REQ] FC4 read input registers, address 0, quantity 1 (txn 0x001f unit 2) :: 00 1f 00 00 00 06 02 04 00 00 00 01
+silly [modbus RSP] FC4 read input registers OK, 2 data byte(s) (txn 0x001f unit 2) :: 00 1f 00 00 00 05 02 04 02 00 5f
+silly [modbus ERR] FC3 read holding registers EXCEPTION 0x0b (GATEWAY TARGET DEVICE FAILED TO RESPOND) (unit 3) :: 03 83 0b a1 37
+```
+
+RTU frames (serial, RTU over TCP) show the unit and, if it is wrong, `wrong CRC`. The slave logs `[modbus slave REQ]` and `[modbus slave RSP]`. Below `silly` nothing of it appears.
+
 ## Serial port
 
 If you want to use serial port, you have to include `serialport` package into 'package.json' of your adapter, because `@iobroker/modbus` does not have this dependency by default.
@@ -231,6 +243,9 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@LoPromise, @GermanBluefox) Every Modbus frame on the wire is logged at log level `silly` with what it means (function code, address, quantity or value, exception code), the unit and the raw bytes: `[modbus REQ]`, `[modbus RSP]` and `[modbus ERR]`, for the slave `[modbus slave REQ]` and `[modbus slave RSP]`. For all transports (TCP, TLS, UDP, RTU over TCP, serial), master and slave
+
 ### 7.14.0 (2026-12-06)
 - (@GermanBluefox) New register types `doublesw` (double with the four registers in reverse order: GH EF CD AB) and `doublesb` (double with the two bytes of each register swapped: BA DC FE HG), like `floatsw`/`floatsb` for 32-bit (ioBroker.modbus issue #351)
 
