@@ -1597,6 +1597,50 @@ export default class ModbusAdapter extends Adapter {
                     } as ioBroker.StateObject,
                 });
                 newObjects.push(`${this.namespace}.info.pollTime`);
+
+                // With several device IDs one state per device shows which one answers (issue #45). Objects of
+                // device IDs that are no longer configured are removed below with the other unused objects.
+                if (Object.keys(options.devices).length > 1) {
+                    tasks.push({
+                        id: 'info.devices',
+                        name: 'add',
+                        obj: {
+                            type: 'folder',
+                            common: { name: 'Devices' },
+                            native: {},
+                        } as ioBroker.FolderObject,
+                    });
+                    tasks.push({
+                        id: `info.devices.${deviceId}`,
+                        name: 'add',
+                        obj: {
+                            type: 'channel',
+                            common: { name: `Device ${deviceId}` },
+                            native: {},
+                        } as ioBroker.ChannelObject,
+                    });
+                    tasks.push({
+                        id: `info.devices.${deviceId}.connected`,
+                        name: 'add',
+                        obj: {
+                            type: 'state',
+                            common: {
+                                name: `Device ${deviceId} answers`,
+                                type: 'boolean',
+                                role: 'indicator.reachable',
+                                read: true,
+                                write: false,
+                                def: false,
+                            },
+                            native: {},
+                        } as ioBroker.StateObject,
+                    });
+                    newObjects.push(
+                        `${this.namespace}.info.devices`,
+                        `${this.namespace}.info.devices.${deviceId}`,
+                        `${this.namespace}.info.devices.${deviceId}.connected`,
+                    );
+                }
             }
 
             // Discrete inputs

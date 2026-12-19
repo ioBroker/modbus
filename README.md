@@ -226,6 +226,14 @@ silly [modbus ERR] FC3 read holding registers EXCEPTION 0x0b (GATEWAY TARGET DEV
 
 RTU frames (serial, RTU over TCP) show the unit and, if it is wrong, `wrong CRC`. The slave logs `[modbus slave REQ]` and `[modbus slave RSP]`. Below `silly` nothing of it appears.
 
+## Which device answers (master)
+
+A device counts as answering in a poll cycle if at least one of its requests got an answer. Any answer counts, also an exception like `ILLEGAL DATA ADDRESS`, but not a timeout and not the gateway exceptions `0x0A` (gateway path unavailable) and `0x0B` (gateway target device failed to respond), which a TCP-to-RTU gateway sends when the device behind it is off.
+
+- `info.connection` is `true` while connected and at least one device answers. It is `false` if no device answered in the last cycle, also if the connection itself works (e.g. the gateway answers, but its device is off).
+- With more than one device ID every device gets the state `info.devices.<id>.connected` (role `indicator.reachable`), so a device that does not answer is visible while the others keep `info.connection` at `true`. The states of device IDs that are no longer configured are removed at the start.
+- The log has one warning when a device stops answering and one info when it answers again, and not one per cycle.
+
 ## Serial port
 
 If you want to use serial port, you have to include `serialport` package into 'package.json' of your adapter, because `@iobroker/modbus` does not have this dependency by default.
@@ -244,6 +252,9 @@ There are some programs in folder `test` to test the TCP communication:
 	### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (@GermanBluefox, @Schimi1983) Which device answers (issue #45): any answer of a device counts, also an exception, but not a timeout or the gateway exceptions 0x0A/0x0B. With several device IDs every device gets the state `info.devices.<id>.connected`, and `info.connection` is `false` only if no device answered in the cycle. So a device behind a gateway that is off, or one that only times out with `keepConnectionOnTimeout`, is visible and no longer only in the warnings of its blocks. One warning when a device stops answering, one info when it answers again
+- (@GermanBluefox) RTU (serial, RTU over TCP): an exception response of the device rejects the request at once, as over TCP. It was dropped and logged as an error, so the request waited for its timeout, an ILLEGAL DATA ADDRESS looked like a device that does not answer, and the function code fallback of writes never saw ILLEGAL FUNCTION
+- (@GermanBluefox) The count of failed register types per poll ("Some register types failed but continuing") and the restart after many poll errors are removed: since 7.10.0 a failed block is logged and skipped, so they no longer decided anything
 - (@LoPromise, @GermanBluefox) Every Modbus frame on the wire is logged at log level `silly` with what it means (function code, address, quantity or value, exception code), the unit and the raw bytes: `[modbus REQ]`, `[modbus RSP]` and `[modbus ERR]`, for the slave `[modbus slave REQ]` and `[modbus slave RSP]`. For all transports (TCP, TLS, UDP, RTU over TCP, serial), master and slave
 
 ### 7.14.0 (2026-12-06)

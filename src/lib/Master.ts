@@ -12,13 +12,48 @@ import { freeUsedResource, registerUsedResource, reportResourceConflict, type Us
 /** Formula of a register: `x` is the raw value, `sf` the scale factors of the device */
 type Formula = (x: unknown, sf: { [address: number]: number | string }) => unknown;
 
+/** Exception codes of a gateway that gets no answer from the device behind it */
+const GATEWAY_NO_ANSWER = [0x0a, 0x0b];
+
+/**
+ * What a failed request tells about the device (issue #45): `silent` for a timeout or a gateway that reports that
+ * the device behind it does not answer (exception 0x0A/0x0B), `answered` for any other answer of the device (another
+ * exception like ILLEGAL DATA ADDRESS, an incomplete or invalid response), `undefined` if it tells nothing about the
+ * device, e.g. because the connection is gone.
+ */
+function answerOf(err: unknown): 'answered' | 'silent' | undefined {
+    if (!err || typeof err !== 'object') {
+        return undefined;
+    }
+    const e = err as { timeout?: number; exceptionCode?: number; message?: string; request?: string };
+    if (e.timeout !== undefined) {
+        return 'silent';
+    }
+    if (e.exceptionCode !== undefined) {
+        return GATEWAY_NO_ANSWER.includes(e.exceptionCode) ? 'silent' : 'answered';
+    }
+    // The error of a request that got a response names the request; a closed connection says so
+    if (e.request && !e.message?.startsWith('connection closed')) {
+        return 'answered';
+    }
+    return undefined;
+}
+
 export class Master {
     private readonly modbusClient;
     private connected = false;
     private connectTimer: ioBroker.Timeout | undefined;
     private nextPoll: ioBroker.Timeout | undefined;
     private pollTime?: number;
-    private errorCount = 0;
+    /** Value of `info.connection` written last, so it is written only when it changes */
+    private infoConnection: boolean | undefined;
+    /**
+     * Whether a device answered since its last poll ended: true for any answer, false if only timeouts or gateway
+     * exceptions 0x0A/0x0B came, no entry if no request was answered or failed (issue #45)
+     */
+    private readonly deviceAnswers = new Map<number, boolean>();
+    /** Whether a device answered in its last poll, see {@link Master.deviceAnswers} */
+    private readonly deviceReachable = new Map<number, boolean>();
     private readonly ackObjects: { [id: string]: { val: ioBroker.StateValue } } = {};
     private readonly objects: Options['objects'];
     private isStop = false;
@@ -108,7 +143,8 @@ export class Master {
             );
         }
 
-        void adapter.setState('info.connection', false, true);
+        this.#setInfoConnection(false);
+        this.#resetDevicesReachable();
 
         // delete all server connection information
         void adapter.getStatesAsync('info.clients.*').then(async states => {
@@ -283,7 +319,7 @@ export class Master {
                         adapter.log.info('Connected to slave');
                     }
                     this.connected = true;
-                    void this.adapter.setState('info.connection', true, true);
+                    this.#setInfoConnection(true);
                 }
 
                 if (this.usedSerialPort) {
@@ -583,11 +619,90 @@ export class Master {
         regBlock: { start: number; count: number },
         doRead: () => Promise<T>,
     ): Promise<T> {
-        return this.#retryable(
-            this.options.config.readRetryCount ?? 0,
-            err => this.#blockErrorText(deviceId, regType, regBlock, err),
-            doRead,
-        );
+        try {
+            const result = await this.#retryable(
+                this.options.config.readRetryCount ?? 0,
+                err => this.#blockErrorText(deviceId, regType, regBlock, err),
+                doRead,
+            );
+            this.#noteAnswer(deviceId);
+            return result;
+        } catch (err) {
+            this.#noteAnswer(deviceId, err);
+            throw err;
+        }
+    }
+
+    /**
+     * Remember whether a device answered a request (issue #45). Any answer counts, also an exception like ILLEGAL
+     * DATA ADDRESS, but not a timeout or a gateway exception 0x0A/0x0B.
+     *
+     * @param deviceId the unit the request was sent to
+     * @param err the error of the request, `undefined` if it succeeded
+     */
+    #noteAnswer(deviceId: number, err?: unknown): void {
+        const answer = err === undefined ? 'answered' : answerOf(err);
+        if (answer === 'answered') {
+            this.deviceAnswers.set(deviceId, true);
+        } else if (answer === 'silent' && !this.deviceAnswers.has(deviceId)) {
+            this.deviceAnswers.set(deviceId, false);
+        }
+    }
+
+    /**
+     * Take the answers of a device since its last poll and show whether it answers (issue #45): a warning when it
+     * stops answering, an info when it answers again, and the state `info.devices.<id>.connected` with more than one
+     * device ID.
+     *
+     * @param deviceId the polled unit
+     * @returns whether the device answered, `undefined` if no request of it was answered or failed
+     */
+    #takeDeviceAnswer(deviceId: number): boolean | undefined {
+        const answered = this.deviceAnswers.get(deviceId);
+        this.deviceAnswers.delete(deviceId);
+        if (answered === undefined) {
+            return undefined;
+        }
+        const before = this.deviceReachable.get(deviceId);
+        if (before !== answered) {
+            this.deviceReachable.set(deviceId, answered);
+            if (!answered) {
+                this.adapter.log.warn(
+                    `[DevID_${deviceId}] The device does not answer: its requests timed out or a gateway reported ` +
+                        'that it gets no answer from it (exception 0x0A/0x0B)',
+                );
+            } else if (before === false) {
+                this.adapter.log.info(`[DevID_${deviceId}] The device answers again`);
+            }
+            // the state is false since the last reset, which left no value here
+            if (this.deviceIds.length > 1 && answered !== (before ?? false)) {
+                void this.adapter.setState(`info.devices.${deviceId}.connected`, answered, true);
+            }
+        }
+        return answered;
+    }
+
+    /** No device is known to answer: at the start and when the connection is gone */
+    #resetDevicesReachable(): void {
+        this.deviceAnswers.clear();
+        this.deviceReachable.clear();
+        if (this.deviceIds.length > 1) {
+            for (const deviceId of this.deviceIds) {
+                void this.adapter.setState(`info.devices.${deviceId}.connected`, false, true);
+            }
+        }
+    }
+
+    /**
+     * Write `info.connection`, but only if it changes
+     *
+     * @param connected true if connected and at least one device answers
+     */
+    #setInfoConnection(connected: boolean): void {
+        if (this.infoConnection !== connected) {
+            this.infoConnection = connected;
+            void this.adapter.setState('info.connection', connected, true);
+        }
     }
 
     #reconnect(isImmediately?: boolean): void {
@@ -620,7 +735,8 @@ export class Master {
             }
 
             this.connected = false;
-            void this.adapter.setState('info.connection', false, true);
+            this.#setInfoConnection(false);
+            this.#resetDevicesReachable();
         }
 
         this.connectTimer ||= this.adapter.setTimeout(
@@ -1153,94 +1269,50 @@ export class Master {
         }
     }
 
-    #pollResult(startTime: number, deviceId: number, err: Error | null): Error | undefined {
-        if (err) {
-            this.errorCount++;
+    /** Remember the time of the last poll of a device in `info.pollTime` (if it changed by more than 100 ms) */
+    #pollResult(startTime: number): void {
+        const currentPollTime = new Date().valueOf() - startTime;
 
-            this.adapter.log.warn(`[DevID_${deviceId}] Poll error count: ${this.errorCount}: ${formatError(err)}`);
-            void this.adapter.setState('info.connection', false, true);
-
-            if (this.errorCount > 12 * this.deviceIds.length) {
-                // 2 re-connects did not help, restart adapter
-                this.adapter.log.error('Reconnect did not help, restart adapter');
-                typeof this.adapter.terminate === 'function' ? this.adapter.terminate(156) : process.exit(156);
-            } else if (this.errorCount < 6 * this.deviceIds.length && this.connected) {
-                // tolerate up to 6 errors per device
-                return;
-            } else {
-                return new Error('disconnect');
-            }
-        } else {
-            const currentPollTime = new Date().valueOf() - startTime;
-
-            if (this.pollTime !== undefined) {
-                if (Math.abs(this.pollTime - currentPollTime) > 100) {
-                    this.pollTime = currentPollTime;
-                    void this.adapter.setState('info.pollTime', currentPollTime, true);
-                }
-            } else {
-                this.pollTime = currentPollTime;
-                void this.adapter.setState('info.pollTime', currentPollTime, true);
-            }
-
-            if (this.errorCount > 0) {
-                void this.adapter.setState('info.connection', true, true);
-                this.errorCount = 0;
-            }
+        if (this.pollTime === undefined || Math.abs(this.pollTime - currentPollTime) > 100) {
+            this.pollTime = currentPollTime;
+            void this.adapter.setState('info.pollTime', currentPollTime, true);
         }
     }
 
+    /**
+     * Poll all register types of one device, then the cyclic write.
+     *
+     * A block that fails is logged by the block functions and the next one is read; they throw only when the
+     * connection is gone (`#pollInterrupted`), which ends the cycle. Whether the device answers is decided by the
+     * answers of its requests, see {@link Master.#takeDeviceAnswer} (issue #45).
+     *
+     * @returns whether the device answered, `undefined` if it had no request
+     */
     async #pollDevice(device: {
         disInputs: DeviceMasterOption;
         coils: DeviceMasterOption;
         inputRegs: DeviceMasterOption;
         holdingRegs: DeviceMasterOption;
-    }): Promise<void> {
-        this.adapter.log.debug(`[DevID_${device.coils.deviceId}] Poll start ---------------------`);
+    }): Promise<boolean | undefined> {
+        const deviceId = device.coils.deviceId;
+        this.adapter.log.debug(`[DevID_${deviceId}] Poll start ---------------------`);
         const startTime = new Date().valueOf();
 
-        // Track errors from each register type but continue polling
-        const pollErrors: { desc: string; error: Error }[] = [];
-        let operations = 4;
-
-        // Poll discrete inputs
-        try {
-            await this.#pollBinariesBlocks(device, 'disInputs');
-        } catch (err) {
-            if (this.#pollInterrupted) {
-                throw err;
+        const polls: [string, () => Promise<void>][] = [
+            ['discrete inputs', () => this.#pollBinariesBlocks(device, 'disInputs')],
+            ['coils', () => this.#pollBinariesBlocks(device, 'coils')],
+            ['input registers', () => this.#pollFloatsBlocks(device, 'inputRegs')],
+            ['holding registers', () => this.#pollFloatsBlocks(device, 'holdingRegs')],
+        ];
+        for (const [name, poll] of polls) {
+            try {
+                await poll();
+            } catch (err) {
+                if (this.#pollInterrupted) {
+                    throw err;
+                }
+                this.adapter.log.warn(`[DevID_${deviceId}] Cannot poll ${name}: ${formatError(err)}`);
             }
-            pollErrors.push({ desc: 'pollBinariesBlocks', error: err });
-        }
-
-        // Poll coils
-        try {
-            await this.#pollBinariesBlocks(device, 'coils');
-        } catch (err) {
-            if (this.#pollInterrupted) {
-                throw err;
-            }
-            pollErrors.push({ desc: 'pollBinariesBlocks', error: err });
-        }
-
-        // Poll input registers
-        try {
-            await this.#pollFloatsBlocks(device, 'inputRegs');
-        } catch (err) {
-            if (this.#pollInterrupted) {
-                throw err;
-            }
-            pollErrors.push({ desc: 'pollFloatsBlocks', error: err });
-        }
-
-        // Poll holding registers
-        try {
-            await this.#pollFloatsBlocks(device, 'holdingRegs');
-        } catch (err) {
-            if (this.#pollInterrupted) {
-                throw err;
-            }
-            pollErrors.push({ desc: 'pollFloatsBlocks', error: err });
         }
 
         // Cyclic write (cw) of holding registers.
@@ -1256,33 +1328,19 @@ export class Master {
                     : device.holdingRegs.cyclicWrite;
             if (toWrite.length) {
                 try {
-                    operations++;
                     await this.#writeFloatsRegs(toWrite);
                     await this.#waitAsync(this.options.config.writeInterval);
                 } catch (err) {
-                    pollErrors.push({ desc: 'writeFloatsRegs', error: err });
+                    this.adapter.log.warn(`[DevID_${deviceId}] Cannot write cyclic registers: ${formatError(err)}`);
                 }
             }
         }
 
         if (this.connected && !this.isStop) {
-            // If all polls failed, report error, otherwise report success
-            const allFailed = pollErrors.length === operations;
-            const error = allFailed ? pollErrors[0] : null; // Report first error if all failed
-            if (pollErrors.length && pollErrors.length < operations) {
-                this.adapter.log.warn(
-                    `[DevID_${device.coils.deviceId}] Some register types failed but continuing: ${pollErrors.length}/${operations} errors`,
-                );
-                // show errors
-                for (const err of pollErrors) {
-                    this.adapter.log.warn(`[DevID_${device.coils.deviceId}] ${err.desc}: ${formatError(err.error)}`);
-                }
-            }
-            const result = this.#pollResult(startTime, device.coils.deviceId, error?.error || null);
-            if (result) {
-                throw result;
-            }
+            this.#pollResult(startTime);
+            return this.#takeDeviceAnswer(deviceId);
         }
+        return undefined;
     }
 
     async #poll(): Promise<void> {
@@ -1296,12 +1354,17 @@ export class Master {
 
     async #pollCycle(): Promise<void> {
         let anyError: Error | undefined;
+        /** Whether each device with requests answered in this cycle */
+        const answers: boolean[] = [];
         for (const id of this.deviceIds) {
             if (this.#pollInterrupted) {
                 break;
             }
             try {
-                await this.#pollDevice(this.devices[id] as MasterDevice);
+                const answered = await this.#pollDevice(this.devices[id] as MasterDevice);
+                if (answered !== undefined) {
+                    answers.push(answered);
+                }
             } catch (err) {
                 anyError = err;
                 if (this.#pollInterrupted) {
@@ -1314,6 +1377,11 @@ export class Master {
         }
         if (this.#pollInterrupted) {
             return;
+        }
+        // Connected, but is anybody there? `info.connection` is false only if no device answered in this cycle:
+        // one device that does not answer (e.g. behind a gateway) is shown by its own state (issue #45)
+        if (answers.length) {
+            this.#setInfoConnection(answers.includes(true));
         }
         if (anyError) {
             if (!this.reconnectTimeout) {
@@ -1456,13 +1524,19 @@ export class Master {
 
             if (doWrite) {
                 // A failed write is re-sent up to `writeRetryCount` times (0 = no retries), same as a block read.
-                await this.#retryable(
-                    this.options.config.writeRetryCount ?? 0,
-                    err =>
-                        `Cannot write value ${val} to ${id} (unit ${obj.native.deviceId}, ${type} address ${obj.native.address}): ${formatError(err)}`,
-                    doWrite,
-                    switchFc,
-                );
+                try {
+                    await this.#retryable(
+                        this.options.config.writeRetryCount ?? 0,
+                        err =>
+                            `Cannot write value ${val} to ${id} (unit ${obj.native.deviceId}, ${type} address ${obj.native.address}): ${formatError(err)}`,
+                        doWrite,
+                        switchFc,
+                    );
+                    this.#noteAnswer(obj.native.deviceId);
+                } catch (err) {
+                    this.#noteAnswer(obj.native.deviceId, err);
+                    throw err;
+                }
                 // A register that is not polled is never read back: the written value is the known value. Without
                 // it the state was acknowledged with null and a cyclic write of the register stopped
                 if (!obj.native.poll && !(typeof stateVal === 'number' && isNaN(stateVal))) {
