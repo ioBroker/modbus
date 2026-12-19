@@ -251,7 +251,7 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 7.15.0 (2026-12-19)
 - (@GermanBluefox, @Schimi1983) Which device answers (issue #45): any answer of a device counts, also an exception, but not a timeout or the gateway exceptions 0x0A/0x0B. With several device IDs every device gets the state `info.devices.<id>.connected`, and `info.connection` is `false` only if no device answered in the cycle. So a device behind a gateway that is off, or one that only times out with `keepConnectionOnTimeout`, is visible and no longer only in the warnings of its blocks. One warning when a device stops answering, one info when it answers again
 - (@GermanBluefox) RTU (serial, RTU over TCP): an exception response of the device rejects the request at once, as over TCP. It was dropped and logged as an error, so the request waited for its timeout, an ILLEGAL DATA ADDRESS looked like a device that does not answer, and the function code fallback of writes never saw ILLEGAL FUNCTION
 - (@GermanBluefox) The count of failed register types per poll ("Some register types failed but continuing") and the restart after many poll errors are removed: since 7.10.0 a failed block is logged and skipped, so they no longer decided anything
