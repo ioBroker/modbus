@@ -1,7 +1,6 @@
 import crc16modbus from '../../crc16modbus';
 import Put from '../../Put';
 import ModbusClientCore from '../modbus-client-core';
-import ERROR_CODES from './errors';
 import { logFrame } from '../frameLog';
 import type SerialPort from 'serialport';
 let SerialPortClass: any;
@@ -98,28 +97,17 @@ export default class ModbusClientSerial extends ModbusClientCore {
                 }
 
                 pdu = this.buffer.slice(0, len + 5); // 1 byte deviceID + 1 byte FC + 1 byte length  + 2 bytes CRC
+            } else if (this.buffer[1] & 0x80) {
+                // Exception response, 5 bytes: unit, FC | 0x80, exception code, CRC. The client core rejects
+                // the request with the exception, as over TCP. Dropping it here made the request wait for its
+                // timeout, so an exception looked like a device that does not answer.
+                pdu = this.buffer.slice(0, 5);
             } else {
-                const errorCode = this.buffer[2];
-                if (this.buffer[1] & 0x80) {
-                    // error code
-                    if (errorCode && ERROR_CODES[errorCode]) {
-                        this.log.error(
-                            `Error response for FCx${this.buffer[1] & 0x7f}: ${ERROR_CODES[errorCode].name}`,
-                        );
-                        this.log.error(`Error response: ${ERROR_CODES[errorCode].desc}`);
-                    } else {
-                        this.log.error(`Error response: ${errorCode.toString(16)}`);
-                    }
-                } else {
-                    // unknown function code
-                    this.log.error(
-                        `unknown function code: 0x${this.buffer[1].toString(16)}, 0x${errorCode.toString(16)}`,
-                    );
-                }
-                // An exception response is 5 bytes: unit, FC | 0x80, exception code, CRC
-                logFrame(this.log, 'rsp', this.buffer.subarray(0, this.buffer[1] & 0x80 ? 5 : this.buffer.length), {
-                    rtu: true,
-                });
+                // unknown function code
+                this.log.error(
+                    `unknown function code: 0x${this.buffer[1].toString(16)}, 0x${this.buffer[2].toString(16)}`,
+                );
+                logFrame(this.log, 'rsp', this.buffer, { rtu: true });
                 // reset buffer and try again
                 this.buffer = Buffer.alloc(0);
                 break;
