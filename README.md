@@ -251,6 +251,12 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@Schimi1983) A value without a number (`null`, an empty text, a text that does not start with a number) is no longer written to a coil or a numeric holding register as 0: it is reported in the log and nothing is sent. `true` and `false` are written as 1 and 0
+- (@Schimi1983) A text (`string`, `stringle`) that is longer than its registers no longer overwrites the registers behind it: it is cut, with a warning
+- (@Schimi1983) The cyclic write no longer undoes a write that was not read back yet
+- (@Schimi1983) A write the device rejects, or a value that does not fit into the register, no longer closes the connection. Nothing was read then until the reconnect delay (60 s by default) was over
+
 ### 7.15.0 (2026-12-19)
 - (@GermanBluefox, @Schimi1983) Which device answers (issue #45): any answer of a device counts, also an exception, but not a timeout or the gateway exceptions 0x0A/0x0B. With several device IDs every device gets the state `info.devices.<id>.connected`, and `info.connection` is `false` only if no device answered in the cycle. So a device behind a gateway that is off, or one that only times out with `keepConnectionOnTimeout`, is visible and no longer only in the warnings of its blocks. One warning when a device stops answering, one info when it answers again
 - (@GermanBluefox) RTU (serial, RTU over TCP): an exception response of the device rejects the request at once, as over TCP. It was dropped and logged as an error, so the request waited for its timeout, an ILLEGAL DATA ADDRESS looked like a device that does not answer, and the function code fallback of writes never saw ILLEGAL FUNCTION
