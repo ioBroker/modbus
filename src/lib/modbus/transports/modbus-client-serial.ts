@@ -138,7 +138,13 @@ export default class ModbusClientSerial extends ModbusClientCore {
         const pkt = new Put().word8((unitId === undefined ? this.unitId : unitId) || 0).put(pdu);
         const buf = pkt.buffer();
         const crc16 = crc16modbus(buf);
-        this.connect();
+        if (this.serialPort) {
+            // Leftover bytes, e.g. of a late answer, do not belong to this request. No connect() here: it sets the
+            // state to `connect`, and after an unanswered probe the queue was never processed again
+            this.buffer = Buffer.alloc(0);
+        } else {
+            this.connect();
+        }
 
         const frame = pkt.word16le(crc16).buffer();
         logFrame(this.log, 'req', frame, { rtu: true });

@@ -161,31 +161,39 @@ export default class ModbusServerSerial extends ModbusServerCore {
         }
     };
 
+    /**
+     * Expected length of the frame at the start of the buffer, 0 if it cannot be a request: the function code is
+     * unknown, or the byte count does not match the quantity (FC15, FC16).
+     *
+     * It must not be 0 only because the rest of the frame has not arrived yet: the caller drops the first byte then,
+     * and a request that the serial port delivers in several pieces was never answered.
+     */
     getExpectedFrameLength = (functionCode: number, buffer: Buffer): number => {
-        // Return expected frame length based on function code
-        // Returns 0 if function code is unknown or not enough data
-
         switch (functionCode) {
             case 0x01: // Read Coils
             case 0x02: // Read Discrete Inputs
             case 0x03: // Read Holding Registers
             case 0x04: // Read Input Registers
-                return buffer.length >= 6 ? 8 : 0; // Address + FC + Start + Count + CRC = 8 bytes
-
             case 0x05: // Write Single Coil
             case 0x06: // Write Single Register
-                return buffer.length >= 6 ? 8 : 0; // Address + FC + Address + Value + CRC = 8 bytes
+                return 8; // Address + FC + Address + Count or Value + CRC
 
             case 0x0f: // Write Multiple Coils
-            case 0x10: // Write Multiple Registers
-                if (buffer.length >= 7) {
-                    const byteCount = buffer.readUInt8(6);
-                    return 9 + byteCount; // Address + FC + Start + Count + ByteCount + Data + CRC
+            case 0x10: {
+                // Write Multiple Registers: Address + FC + Start + Count + ByteCount + Data + CRC
+                if (buffer.length < 7) {
+                    return 9; // at least, until the byte count is there
                 }
-                return 0;
+                // Bytes left over from a frame of another device can look like a header. Without this check the slave
+                // waited for up to 264 bytes, and the request behind them was not answered in time
+                const quantity = buffer.readUInt16BE(4);
+                const byteCount = buffer.readUInt8(6);
+                const expected = functionCode === 0x10 ? quantity * 2 : Math.ceil(quantity / 8);
+                return quantity && byteCount === expected ? 9 + byteCount : 0;
+            }
 
             default:
-                return 0; // Unknown function code
+                return 0;
         }
     };
 
