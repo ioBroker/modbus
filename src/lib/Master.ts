@@ -39,6 +39,20 @@ function answerOf(err: unknown): 'answered' | 'silent' | undefined {
     return undefined;
 }
 
+/**
+ * Number of a value that is written to a coil or a numeric register: `true`/`false` (e.g. of a switch) are 1/0, as in
+ * the slave. `NaN` for a value without a number (`null`, an empty text, a text that does not start with a number).
+ */
+function toNumber(val: ioBroker.StateValue): number {
+    if (val === true || val === 'true') {
+        return 1;
+    }
+    if (val === false || val === 'false') {
+        return 0;
+    }
+    return parseFloat(val as string);
+}
+
 export class Master {
     private readonly modbusClient;
     private connected = false;
@@ -55,6 +69,11 @@ export class Master {
     /** Whether a device answered in its last poll, see {@link Master.deviceAnswers} */
     private readonly deviceReachable = new Map<number, boolean>();
     private readonly ackObjects: { [id: string]: { val: ioBroker.StateValue } } = {};
+    /**
+     * Values written to polled holding registers that were not read back yet, keyed by the ID without namespace.
+     * The cyclic write sends them instead of the value read before, which would undo the write
+     */
+    private readonly writtenValues = new Map<string, ioBroker.StateValue>();
     private readonly objects: Options['objects'];
     private isStop = false;
     /**
@@ -742,6 +761,12 @@ export class Master {
         this.connectTimer ||= this.adapter.setTimeout(
             () => {
                 this.connectTimer = null;
+                // The `close` event of the socket that was closed above can have armed a new reconnect. It would
+                // close the connection that is being established now, and the next attempt comes only after "recon"
+                if (this.reconnectTimeout) {
+                    this.adapter.clearTimeout(this.reconnectTimeout);
+                    this.reconnectTimeout = null;
+                }
                 if (typeof this.modbusClient?.connect === 'function') {
                     this.modbusClient.connect();
                 }
@@ -895,6 +920,8 @@ export class Master {
 
         if (this.modbusClient && this.connected && !this.isStop) {
             const modbus = this.modbusClient;
+            // A value written while this read is on the way is not in its answer
+            const writtenBefore = new Map(this.writtenValues);
             let response;
             try {
                 response = await this.#readWithRetry(regs.deviceId, regType, regBlock, () =>
@@ -988,6 +1015,10 @@ export class Master {
                             continue;
                         }
                         const id = regs.config[n].id;
+                        // Read back: from now on the device decides about the value again
+                        if (this.writtenValues.get(id) === writtenBefore.get(id)) {
+                            this.writtenValues.delete(id);
+                        }
                         try {
                             let val: string | number | null = extractValue(
                                 regs.config[n].type,
@@ -1248,7 +1279,11 @@ export class Master {
             if (!this.modbusClient || !this.connected || this.isStop) {
                 throw new Error('client disconnected');
             }
-            if (this.ackObjects[id]) {
+            const written = this.writtenValues.get(id);
+            if (written !== undefined) {
+                // written after the last read: the value read before would undo the write
+                await this.#writeValue(fullId, written);
+            } else if (this.ackObjects[id]) {
                 await this.#writeValue(fullId, this.ackObjects[id].val);
             } else {
                 // For non-polled CW registers, read value from ioBroker state database
@@ -1410,6 +1445,9 @@ export class Master {
         const modbusClient = this.modbusClient;
         // The value as the state shows it (before factor/offset), to confirm a register that is not polled
         let stateVal: ioBroker.StateValue = val;
+        const shortId = id.substring(this.adapter.namespace.length + 1);
+        /** False until the first request goes out: an error before it says nothing about the connection */
+        let sent = false;
 
         try {
             // The actual I/O, deferred so a failed write can be re-sent as a whole (see #retryable).
@@ -1417,14 +1455,12 @@ export class Master {
             // Changes the function code of `doWrite` after a failed attempt (writeFcFallback, issue #811)
             let switchFc: ((err: unknown) => boolean) | undefined;
 
+            // It would be sent as 0, to a float register as `NaN`
+            if (this.#withoutNumber(id, val)) {
+                throw new Error('not a number, nothing was sent');
+            }
             if (type === 'coils') {
-                if (val === 'true' || val === true) {
-                    val = 1;
-                }
-                if (val === 'false' || val === false) {
-                    val = 0;
-                }
-                const coilVal = !!parseFloat(val as string);
+                const coilVal = !!toNumber(val);
                 stateVal = coilVal;
                 doWrite = () => modbusClient.writeSingleCoil(obj.native.deviceId, obj.native.address, coilVal);
             } else if (type === 'holdingRegs') {
@@ -1433,11 +1469,20 @@ export class Master {
                 }
 
                 if (!stringRegisterTypes.includes(obj.native.type)) {
-                    val = parseFloat(val as string);
+                    val = toNumber(val);
                     stateVal = val;
                     val = (val - obj.native.offset) / obj.native.factor;
                     if (!obj.native.float) {
                         val = Math.round(val);
+                    }
+                } else if (typeof val === 'string' && ['string', 'stringle'].includes(obj.native.type)) {
+                    const maxLength = obj.native.len * 2;
+                    if (val.length > maxLength) {
+                        this.adapter.log.warn(
+                            `The text for ${id} is cut to the ${maxLength} characters of its registers: ${val}`,
+                        );
+                        val = val.substring(0, maxLength);
+                        stateVal = val;
                     }
                 }
                 if (!obj.native.type) {
@@ -1524,6 +1569,13 @@ export class Master {
 
             if (doWrite) {
                 // A failed write is re-sent up to `writeRetryCount` times (0 = no retries), same as a block read.
+                sent = true;
+                const readBack = type === 'holdingRegs' && !!obj.native.poll;
+                const before = this.writtenValues.get(shortId);
+                if (readBack) {
+                    // already now, as the cyclic write can come while this write waits for its answer
+                    this.writtenValues.set(shortId, stateVal);
+                }
                 try {
                     await this.#retryable(
                         this.options.config.writeRetryCount ?? 0,
@@ -1535,12 +1587,20 @@ export class Master {
                     this.#noteAnswer(obj.native.deviceId);
                 } catch (err) {
                     this.#noteAnswer(obj.native.deviceId, err);
+                    if (readBack && this.writtenValues.get(shortId) === stateVal) {
+                        // the device still has the value of the write before, if that was not read back yet
+                        if (before === undefined) {
+                            this.writtenValues.delete(shortId);
+                        } else {
+                            this.writtenValues.set(shortId, before);
+                        }
+                    }
                     throw err;
                 }
-                // A register that is not polled is never read back: the written value is the known value. Without
-                // it the state was acknowledged with null and a cyclic write of the register stopped
-                if (!obj.native.poll && !(typeof stateVal === 'number' && isNaN(stateVal))) {
-                    this.ackObjects[id.substring(this.adapter.namespace.length + 1)] = { val: stateVal };
+                if (!obj.native.poll) {
+                    // A register that is not polled is never read back: the written value is the known value. Without
+                    // it the state was acknowledged with null and a cyclic write of the register stopped
+                    this.ackObjects[shortId] = { val: stateVal };
                 }
             }
 
@@ -1555,7 +1615,14 @@ export class Master {
             );
             // With keepConnectionOnTimeout a timeout does not mean, that the connection is gone: the
             // `requestTimeout` handler reconnects when no device answers anymore (issue #832)
-            const keep = this.keepConnectionOnTimeout && !!(err as { timeout?: number } | null)?.timeout;
+            const e = err as { timeout?: number; exceptionCode?: number } | null;
+            const keep =
+                // nothing was sent, e.g. the value does not fit into the register
+                !sent ||
+                // the device (or the gateway) answered, so the connection works
+                e?.exceptionCode !== undefined ||
+                answerOf(err) === 'answered' ||
+                (this.keepConnectionOnTimeout && !!e?.timeout);
             if (!keep && !this.isStop && !this.reconnectTimeout) {
                 if (this.activeRetries > 0) {
                     // a running retry owns the connection and reconnects before its next attempt
@@ -1565,6 +1632,11 @@ export class Master {
                 }
             }
         }
+    }
+
+    /** Whether the coil or register needs a number, and the value has none */
+    #withoutNumber(id: string, val: ioBroker.StateValue): boolean {
+        return !stringRegisterTypes.includes(this.objects[id]!.native.type) && isNaN(toNumber(val));
     }
 
     /**
@@ -1613,7 +1685,8 @@ export class Master {
         }
 
         if (this.objects[id].native.regType === 'coils' || this.objects[id].native.regType === 'holdingRegs') {
-            if (!this.objects[id].native.wp) {
+            // without a number nothing is sent, so there is no pulse to end
+            if (!this.objects[id].native.wp || this.#withoutNumber(id, state.val)) {
                 this.#writeHelper(id, state);
 
                 // TODO: may be here we should calculate options.config.readInterval too
