@@ -251,6 +251,11 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@Schimi1983) Serial master: the polling goes on after a read of the device detection that the device does not answer. It stopped until the restart of the instance
+- (@Schimi1983) Serial master, RTU over TCP: an answer to a read of the device detection that comes after its timeout is no longer taken for the answer to the next request. The next request waits for it for up to 500 ms
+- (@Schimi1983) Serial slave: a request that the serial port delivers in several pieces is answered. It was thrown away if the first piece had 4 or 5 bytes (4 to 6 for FC15 and FC16)
+
 ### 7.15.0 (2026-12-19)
 - (@GermanBluefox, @Schimi1983) Which device answers (issue #45): any answer of a device counts, also an exception, but not a timeout or the gateway exceptions 0x0A/0x0B. With several device IDs every device gets the state `info.devices.<id>.connected`, and `info.connection` is `false` only if no device answered in the cycle. So a device behind a gateway that is off, or one that only times out with `keepConnectionOnTimeout`, is visible and no longer only in the warnings of its blocks. One warning when a device stops answering, one info when it answers again
 - (@GermanBluefox) RTU (serial, RTU over TCP): an exception response of the device rejects the request at once, as over TCP. It was dropped and logged as an error, so the request waited for its timeout, an ILLEGAL DATA ADDRESS looked like a device that does not answer, and the function code fallback of writes never saw ILLEGAL FUNCTION
