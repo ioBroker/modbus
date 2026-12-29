@@ -39,6 +39,8 @@ interface Device {
     rejectValue?: number;
     /** Time until the answer in ms */
     delay: number;
+    /** So many FC6 writes get lost: neither executed nor answered (`LOST` in the requests) */
+    loseWrites?: number;
     /** Requests are not answered */
     silent?: boolean;
 }
@@ -86,6 +88,11 @@ function startDevice(): Promise<Device> {
             // the master sends one request at a time
             socket.on('data', frame => {
                 if (device.silent) {
+                    return;
+                }
+                if (device.loseWrites && frame[7] === 6) {
+                    device.loseWrites--;
+                    device.requests.push('LOST');
                     return;
                 }
                 const pdu = answer(frame.subarray(7));
@@ -330,6 +337,31 @@ describe('written values', function () {
         );
         assert.strictEqual(device.memory.get(10), 42);
         assert.ok(!writes().includes('W10=1'), writes().join());
+    });
+
+    it('does not undo a write that is lost and sent again after its register was read', async () => {
+        device.memory.set(10, 1);
+        device.delay = 40;
+        const regs = [{ address: 10, cw: true }, ...[50, 90, 130, 170, 210, 250].map(address => ({ address }))];
+        ({ master } = startMaster(device.port, regs, {
+            poll: 100,
+            timeout: 200,
+            writeRetryCount: 1,
+            retryInterval: 100,
+            keepConnectionOnTimeout: true,
+        }));
+        await waitFor(() => writes().length > 0, 'first cyclic write');
+        await wait(60); // the pause between two cycles
+        device.requests = [];
+        device.loseWrites = 1;
+        write(idOf(10), 42);
+        await wait(1500);
+        // the next cycle starts while the lost write waits for its timeout, so register 10 is read before the retry
+        const log = device.requests.join();
+        assert.ok(log.startsWith('LOST,R10,'), log);
+        assert.ok(log.indexOf('W10=42') < log.indexOf('R250'), log);
+        assert.ok(!writes().includes('W10=1'), log);
+        assert.strictEqual(device.memory.get(10), 42);
     });
 
     it('keeps the connection when the device rejects a write', async () => {

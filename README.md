@@ -258,6 +258,7 @@ There are some programs in folder `test` to test the TCP communication:
 - (@Schimi1983) A value without a number (`null`, an empty text, a text that does not start with a number) is no longer written to a coil or a numeric holding register as 0: it is reported in the log and nothing is sent. `true` and `false` are written as 1 and 0
 - (@Schimi1983) A text (`string`, `stringle`) that is longer than its registers no longer overwrites the registers behind it: it is cut, with a warning
 - (@Schimi1983) The cyclic write no longer undoes a write that was not read back yet
+- (@GermanBluefox) The cyclic write no longer undoes a write that got lost and was sent again ("Write retries")
 - (@Schimi1983) A write the device rejects, or a value that does not fit into the register, no longer closes the connection. Nothing was read then until the reconnect delay (60 s by default) was over
 
 ### 7.15.0 (2026-12-19)

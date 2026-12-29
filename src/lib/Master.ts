@@ -1585,6 +1585,11 @@ export class Master {
                         switchFc,
                     );
                     this.#noteAnswer(obj.native.deviceId);
+                    if (readBack && !this.writtenValues.has(shortId)) {
+                        // A read between a lost attempt and its retry has the value before the write and removed the
+                        // written one: the next cyclic write would undo the write
+                        this.writtenValues.set(shortId, stateVal);
+                    }
                 } catch (err) {
                     this.#noteAnswer(obj.native.deviceId, err);
                     if (readBack && this.writtenValues.get(shortId) === stateVal) {
