@@ -251,7 +251,7 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 7.16.0 (2026-12-29)
 - (@Schimi1983) Serial master: the polling goes on after a read of the device detection that the device does not answer. It stopped until the restart of the instance
 - (@Schimi1983) Serial master, RTU over TCP: an answer to a read of the device detection that comes after its timeout is no longer taken for the answer to the next request. The next request waits for it for up to 500 ms
 - (@Schimi1983) Serial slave: a request that the serial port delivers in several pieces is answered. It was thrown away if the first piece had 4 or 5 bytes (4 to 6 for FC15 and FC16)
