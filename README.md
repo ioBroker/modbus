@@ -255,6 +255,10 @@ There are some programs in folder `test` to test the TCP communication:
 - (@Schimi1983) Serial master: the polling goes on after a read of the device detection that the device does not answer. It stopped until the restart of the instance
 - (@Schimi1983) Serial master, RTU over TCP: an answer to a read of the device detection that comes after its timeout is no longer taken for the answer to the next request. The next request waits for it for up to 500 ms
 - (@Schimi1983) Serial slave: a request that the serial port delivers in several pieces is answered. It was thrown away if the first piece had 4 or 5 bytes (4 to 6 for FC15 and FC16)
+- (@Schimi1983) A value without a number (`null`, an empty text, a text that does not start with a number) is no longer written to a coil or a numeric holding register as 0: it is reported in the log and nothing is sent. `true` and `false` are written as 1 and 0
+- (@Schimi1983) A text (`string`, `stringle`) that is longer than its registers no longer overwrites the registers behind it: it is cut, with a warning
+- (@Schimi1983) The cyclic write no longer undoes a write that was not read back yet
+- (@Schimi1983) A write the device rejects, or a value that does not fit into the register, no longer closes the connection. Nothing was read then until the reconnect delay (60 s by default) was over
 
 ### 7.15.0 (2026-12-19)
 - (@GermanBluefox, @Schimi1983) Which device answers (issue #45): any answer of a device counts, also an exception, but not a timeout or the gateway exceptions 0x0A/0x0B. With several device IDs every device gets the state `info.devices.<id>.connected`, and `info.connection` is `false` only if no device answered in the cycle. So a device behind a gateway that is off, or one that only times out with `keepConnectionOnTimeout`, is visible and no longer only in the warnings of its blocks. One warning when a device stops answering, one info when it answers again

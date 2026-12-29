@@ -483,8 +483,12 @@ export function writeValue(type: RegisterEntryType, value: number | string, len?
             if (_len % 2) {
                 _len++;
             }
+            if (len && _len > len * 2) {
+                // only the registers of this value: a longer text would overwrite the registers behind it
+                _len = len * 2;
+            }
             buffer = Buffer.alloc(_len);
-            buffer.write(value, 0, value.length > _len ? _len : value.length, 'ascii');
+            buffer.write(value, 0, Math.min(value.length, _len), 'ascii');
             break;
         case 'stringle':
             if (value === null) {
@@ -494,6 +498,10 @@ export function writeValue(type: RegisterEntryType, value: number | string, len?
             _len = value.length + 1;
             if (_len % 2) {
                 _len++;
+            }
+            if (len && _len > len * 2) {
+                // only the registers of this value: a longer text would overwrite the registers behind it
+                _len = len * 2;
             }
             buffer = Buffer.alloc(_len);
             for (let b = 0; b < _len >> 1; b++) {
