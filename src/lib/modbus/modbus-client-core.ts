@@ -155,6 +155,9 @@ type ModbusRequest = {
     pdu: Buffer;
     options?: ModbusRequestOptions;
 };
+/** Longest wait for a late answer to a probe in ms, see `ModbusClientCore.#waitForLateAnswer` */
+const MAX_LATE_ANSWER_TIME = 500;
+
 type ModbusFcState = 'waiting' | 'init' | 'error' | 'ready' | 'connect' | 'closed';
 
 export default abstract class ModbusClientCore extends EventEmitter {
@@ -181,6 +184,8 @@ export default abstract class ModbusClientCore extends EventEmitter {
     private readonly keepConnectionOnTimeout: boolean;
     /** Units that timed out since the last response, see `TrashedRequestInfo.silentUnits` */
     private readonly silentUnits = new Set<number>();
+    /** Runs while a late answer to a probe can still come, see `#waitForLateAnswer` */
+    private lateAnswerTimer: NodeJS.Timeout | null = null;
 
     protected constructor(options: {
         logger: ioBroker.Logger;
@@ -248,7 +253,9 @@ export default abstract class ModbusClientCore extends EventEmitter {
                 if (request.options?.probe) {
                     // An unanswered probe is expected, e.g. a register of another device type
                     this.log.debug(`Probe timed out after ${timeout} ms: ${description}`);
-                    if (this.inState('waiting')) {
+                    if (this.checkUnitId) {
+                        this.#waitForLateAnswer(Math.min(timeout, MAX_LATE_ANSWER_TIME));
+                    } else if (this.inState('waiting')) {
                         this.setState('ready');
                     }
                     return;
@@ -282,7 +289,30 @@ export default abstract class ModbusClientCore extends EventEmitter {
         }
     };
 
+    /**
+     * Serial and RTU over TCP have no transaction ID: a late answer to a probe would be taken for the answer to the
+     * next request, and every following answer for the one after it. So the next request waits until the answer came
+     * (it is dropped then) or `time` is over. After any other timeout the connection is opened again instead.
+     */
+    #waitForLateAnswer(time: number): void {
+        this.lateAnswerTimer = setTimeout(() => this.#endLateAnswer(), time);
+    }
+
+    #endLateAnswer(): void {
+        if (this.lateAnswerTimer) {
+            clearTimeout(this.lateAnswerTimer);
+            this.lateAnswerTimer = null;
+            if (this.inState('waiting')) {
+                this.setState('ready');
+            }
+        }
+    }
+
     onClosed(): void {
+        if (this.lateAnswerTimer) {
+            clearTimeout(this.lateAnswerTimer);
+            this.lateAnswerTimer = null;
+        }
         // The socket is gone, so any in-flight or queued request can never be answered. Reject them all (instead
         // of leaving their promises pending forever) so callers - e.g. a block-read retry - react promptly.
         const reject = (request: ModbusRequest): void => {
@@ -409,6 +439,7 @@ export default abstract class ModbusClientCore extends EventEmitter {
         const request = this.currentRequest;
         if (!request) {
             this.log.debug(`Dropped a response without a pending request (unit ${unitId}, ${pdu.length} bytes)`);
+            this.#endLateAnswer();
             return;
         }
 
