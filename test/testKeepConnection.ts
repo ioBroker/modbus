@@ -46,6 +46,8 @@ function startGateway(options: {
     lateMs?: number;
     /** the other units answer after this time */
     answerMs?: number;
+    /** called for every request that is answered at once */
+    onAnswer?: (unitId: number) => void;
 }): Promise<{ server: Server; port: number; connections: () => number }> {
     let connections = 0;
     return new Promise(resolve => {
@@ -68,6 +70,7 @@ function startGateway(options: {
                     const values = Array.from({ length: quantity }, (_, i) => (silent ? 0xeeee : address + i));
                     const answer = mbap(transactionId, unitId, fc3Pdu(values));
                     if (!silent) {
+                        options.onAnswer?.(unitId);
                         if (options.answerMs) {
                             setTimeout(() => !socket.destroyed && socket.write(answer), options.answerMs);
                         } else {
@@ -324,6 +327,29 @@ describe('Master with keepConnectionOnTimeout (issue #832)', function () {
         }
         assert.ok(gateway.connections() >= 2, 'expected a reconnect');
         assert.ok(warnings.some(w => /No device answers anymore, reconnecting/.test(w)));
+    });
+
+    it('polls a unit that is back after all units were silent, while the first one stays silent', async () => {
+        const silent = [1, 3];
+        const answered: number[] = [];
+        const gateway = await startGateway({ silent, onAnswer: unitId => answered.push(unitId) });
+        server = gateway.server;
+        const warnings: string[] = [];
+        master = new Master(makeOptions(gateway.port, [1, 3], true), makeFakeAdapter(warnings));
+        master.start();
+
+        const waitFor = async (condition: () => boolean): Promise<void> => {
+            const deadline = Date.now() + 4000;
+            while (!condition() && Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+        };
+        await waitFor(() => warnings.some(w => /No device answers anymore, reconnecting/.test(w)));
+        // unit 3 is back, unit 1 is not
+        silent.pop();
+        await waitFor(() => answered.length >= 3);
+        assert.ok(answered.length >= 3, `unit 3 must be polled again, log: ${JSON.stringify(warnings)}`);
+        assert.deepStrictEqual([...new Set(answered)], [3]);
     });
 });
 

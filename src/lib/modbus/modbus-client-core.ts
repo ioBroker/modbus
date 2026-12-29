@@ -182,7 +182,7 @@ export default abstract class ModbusClientCore extends EventEmitter {
      * transaction ID drops a late answer to the timed out request (TCP, SSL, UDP).
      */
     private readonly keepConnectionOnTimeout: boolean;
-    /** Units that timed out since the last response, see `TrashedRequestInfo.silentUnits` */
+    /** Units that timed out since the last response or since the connection was opened, see `TrashedRequestInfo.silentUnits` */
     private readonly silentUnits = new Set<number>();
     /** Runs while a late answer to a probe can still come, see `#waitForLateAnswer` */
     private lateAnswerTimer: NodeJS.Timeout | null = null;
@@ -309,6 +309,9 @@ export default abstract class ModbusClientCore extends EventEmitter {
     }
 
     onClosed(): void {
+        // Every unit gets a new chance on the next connection. Otherwise the first timeout there would again
+        // mean that no unit answers, and the units polled after it would never have their turn.
+        this.silentUnits.clear();
         if (this.lateAnswerTimer) {
             clearTimeout(this.lateAnswerTimer);
             this.lateAnswerTimer = null;

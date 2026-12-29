@@ -251,6 +251,9 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@GermanBluefox) Master with "Keep the connection on a timeout": if no device answered, a device that is back is polled again, also if the first device stays silent. The master reconnected after every timeout of the first device and never came to the others
+
 ### 7.16.0 (2026-12-29)
 - (@Schimi1983) Serial master: the polling goes on after a read of the device detection that the device does not answer. It stopped until the restart of the instance
 - (@Schimi1983) Serial master, RTU over TCP: an answer to a read of the device detection that comes after its timeout is no longer taken for the answer to the next request. The next request waits for it for up to 500 ms
