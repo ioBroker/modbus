@@ -251,7 +251,7 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 7.16.1 (2026-12-30)
 - (@GermanBluefox) Master with "Keep the connection on a timeout": if no device answered, a device that is back is polled again, also if the first device stays silent. The master reconnected after every timeout of the first device and never came to the others
 
 ### 7.16.0 (2026-12-29)
