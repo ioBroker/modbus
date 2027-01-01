@@ -576,10 +576,12 @@ export class Master {
                     if (!this.connected || this.sessionDead || this.reconnectRequested) {
                         await this.#reconnectForRetry();
                     }
-                    // A retry must have a live socket; if reconnection did not bring one up, fail fast (instead
-                    // of queueing into a dead FIFO that would never be flushed) and count it as an attempt.
-                    if (resend && !this.connected) {
-                        throw new Error('no connection for retry');
+                    // Without a live socket fail fast, as a request without retries does: queued behind a closed socket
+                    // it would never be answered, and the running retry sequence would suppress every reconnect. Only
+                    // a first attempt waits for a connection that is being established: it is sent when that is open,
+                    // or rejected when that fails.
+                    if (!this.connected && (resend || this.sessionDead || this.reconnectRequested)) {
+                        throw new Error('no connection');
                     }
                     resend = true;
                     const result = await doOp();

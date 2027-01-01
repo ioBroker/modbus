@@ -251,6 +251,9 @@ There are some programs in folder `test` to test the TCP communication:
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@Schimi1983) Master with "Write retries" or "Try the other function code if a write fails": a value that is written while the device is off no longer stops the polling until the restart of the instance. The write fails with a warning, as it does without retries, and the master reconnects
+
 ### 7.16.1 (2026-12-30)
 - (@GermanBluefox) Master with "Keep the connection on a timeout": if no device answered, a device that is back is polled again, also if the first device stays silent. The master reconnected after every timeout of the first device and never came to the others
 

@@ -660,6 +660,87 @@ describe('Master block-read retries', function () {
         );
     });
 
+    for (const { name, writeRetryCount, writeFcFallback } of [
+        { name: 'write retries', writeRetryCount: 1, writeFcFallback: false },
+        { name: 'function code fallback', writeRetryCount: 0, writeFcFallback: true },
+    ]) {
+        it(`polls again after a write while the device was off (${name})`, async () => {
+            const capture = {
+                warns: [] as string[],
+                infos: [] as string[],
+                states: [] as Array<{ id: string; val: unknown }>,
+            };
+            const sockets = new Set<Socket>();
+            let reads = 0;
+            let writes = 0;
+            const listen = async (port: number): Promise<void> => {
+                server = createServer((socket: Socket) => {
+                    sockets.add(socket);
+                    socket.on('error', () => {
+                        /* ignore */
+                    });
+                    socket.on('data', data => {
+                        if (data.readUInt8(7) === 0x04) {
+                            reads++;
+                            socket.write(
+                                buildFc4Response(data.readUInt16BE(0), data.readUInt8(6), data.readUInt16BE(10)),
+                            );
+                        } else {
+                            writes++;
+                            socket.write(data); // the echo is the answer to FC06
+                        }
+                    });
+                });
+                await new Promise<void>(resolve => server.listen(port, HOST, resolve));
+            };
+            await listen(0);
+            const port = (server.address() as { port: number }).port;
+
+            const options = makeOptions(port, 0, writeRetryCount);
+            options.config.poll = 100;
+            options.config.writeFcFallback = writeFcFallback;
+            const id = 'modbus.0.holdingRegisters.1.5';
+            (options as unknown as { objects: Record<string, unknown> }).objects[id] = {
+                native: {
+                    regType: 'holdingRegs',
+                    deviceId: 1,
+                    address: 5,
+                    type: 'uint16be',
+                    len: 1,
+                    factor: 1,
+                    offset: 0,
+                },
+            };
+            master = new Master(options, makeFakeAdapter(capture));
+            master.start();
+            const until = async (condition: () => boolean, ms: number): Promise<void> => {
+                const deadline = Date.now() + ms;
+                while (!condition() && Date.now() < deadline) {
+                    await wait(25);
+                }
+            };
+            await until(() => reads > 0, 3000);
+
+            // the device is switched off, and a value is written meanwhile
+            await new Promise<void>(resolve => {
+                server.close(() => resolve());
+                sockets.forEach(socket => socket.destroy());
+            });
+            await wait(100);
+            void master.write(id, { val: 7 } as ioBroker.State);
+            const failed = (): boolean => capture.warns.some(w => w.includes('Cannot write value 7'));
+            await until(failed, 8000);
+            assert.ok(failed(), `expected a warning for the write, got ${JSON.stringify(capture.warns)}`);
+
+            // the device is back: the write held the reconnect until the restart of the instance
+            await listen(port);
+            reads = 0;
+            await until(() => reads >= 2, 8000);
+            assert.ok(reads >= 2, 'expected the polling to go on when the device is back');
+            assert.strictEqual(writes, 0, 'the failed write is not sent later');
+        });
+    }
+
     it('reconnects after the last attempt when no device answers (keepConnectionOnTimeout)', async () => {
         const capture = {
             warns: [] as string[],
