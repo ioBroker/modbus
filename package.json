@@ -31,7 +31,7 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@iobroker/adapter-core": "^3.4.3",
+    "@iobroker/adapter-core": "^3.5.0",
     "tsv-json": "^2.0.0"
   },
   "devDependencies": {
